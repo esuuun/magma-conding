@@ -24,6 +24,3 @@ Seluruh akses API dilakukan melalui backend proxy (`apps/api`) dengan cache SQLi
 2. Jalankan `npm install`
 3. Jalankan `npm run build` dan `npm start` (atau `npm run dev` untuk mode pengembangan).
 4. Uji unit test: `npm test`
-
-## 5. Kepatuhan AI (§9)
-Pengembangan dibantu oleh asisten AI (Google Antigravity) untuk perancangan arsitektur, implementasi TypeScript backend/frontend, penulisan unit test, dan penyusunan dokumentasi teknis. Seluruh kode telah ditinjau dan diuji oleh tim.
