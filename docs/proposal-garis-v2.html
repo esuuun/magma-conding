@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Proposal GARIS v2 — Tim Conding</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,650;1,9..144,500&family=Inter:wght@400;500;650&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f9f4ea,#17110c);--ink:light-dark(#1d1712,#f3ebdd);--soft:light-dark(#5e5246,#c7b8a4);--line:light-dark(#e3d7c3,#3a2e24);--card:light-dark(#fffaf1,#211912);--brown:light-dark(#71482c,#d39b6f);--or:light-dark(#d4561f,#ff7a3d);--orbg:light-dark(#fbe3d3,#3d2214);--ok:light-dark(#4f6b3a,#9fc07f);--danger:light-dark(#b42318,#f97066)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:64px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Fraunces,Georgia,serif;font-weight:650;line-height:1.08;letter-spacing:-.02em;text-wrap:balance;margin:0}
+h1{font-size:clamp(32px,4.6vw,50px)}
+h2{font-size:clamp(25px,3.2vw,34px);margin-bottom:14px}
+h3{font-size:20px;margin-bottom:6px}
+p{margin:0 0 12px;max-width:68ch}
+a{color:var(--brown)}
+code{font-family:'JetBrains Mono',monospace;font-size:.9em}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1180px;margin:0 auto}
+.nav{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(6px);border-bottom:1px solid var(--line)}
+.nav .wrap{display:flex;gap:18px;overflow-x:auto;padding:12px max(5vw,16px);white-space:nowrap;font-size:14px}
+.nav a{flex:none;text-decoration:none;color:var(--soft)}
+.nav a:hover{color:var(--ink)}
+.hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:clamp(20px,4vw,52px);align-items:center}
+.kick{font-size:14.5px;color:var(--soft);margin-bottom:10px}
+.ask{font-size:18.5px;margin:16px 0 20px}
+.ask b{color:var(--or)}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(9.5em,1fr));gap:12px}
+.fg{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.fg b{display:block;font:650 clamp(24px,2.8vw,32px)/1.1 Fraunces,Georgia,serif;white-space:nowrap}
+.fg span{font-size:13.5px;color:var(--soft)}
+.dio{position:relative;aspect-ratio:1.25;width:100%}
+.dio svg{position:absolute;inset:0;width:100%;height:100%}
+.note{font-size:13px;color:var(--soft)}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(16px,3vw,32px)}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px}
+.card ul{margin:6px 0 0;padding-left:18px}
+.card li{margin-bottom:6px}
+.quote{border-left:3px solid var(--or);padding:4px 0 4px 16px;font-family:Fraunces,Georgia,serif;font-size:20px;line-height:1.35;max-width:52ch;margin:8px 0 18px}
+.flow{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;align-items:stretch}
+.st{position:relative;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+.st b{display:block;font-family:Fraunces,Georgia,serif;font-size:17.5px;margin-bottom:4px}
+.st small{display:block;font-size:13px;color:var(--soft);line-height:1.45}
+.st.hot{background:var(--orbg);border-color:var(--or)}
+.st:not(:last-child)::after{content:"";position:absolute;right:-9px;top:50%;width:8px;height:2px;background:var(--brown)}
+.db{display:grid;grid-template-columns:minmax(8em,13em) minmax(0,1fr);gap:10px;align-items:center;font-size:15px;margin-bottom:10px}
+.track{position:relative;height:26px;border-bottom:1px dashed var(--line)}
+.dot{position:absolute;top:5px;width:16px;height:16px;border-radius:50%;transform:translateX(-50%)}
+.dot.k{background:var(--soft)}
+.dot.g{background:var(--or)}
+.link{position:absolute;top:12px;height:2px;background:var(--line)}
+.legend{display:flex;gap:18px;flex-wrap:wrap;font-size:14px;color:var(--soft);margin:6px 0 12px}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:50%;vertical-align:-1px;margin-right:6px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14.5px}
+th,td{text-align:left;vertical-align:top;padding:9px 10px;border-bottom:1px solid var(--line)}
+th{font-weight:650;font-size:13.5px;color:var(--soft)}
+.tag{display:inline-block;font-size:12.5px;padding:1px 8px;border-radius:9px;background:var(--orbg);color:var(--or);white-space:nowrap}
+.tag.ok{background:color-mix(in srgb,var(--ok) 18%,transparent);color:var(--ok)}
+ol.src{padding-left:22px;columns:2;column-gap:36px;font-size:13.5px}
+ol.src li{break-inside:avoid;margin-bottom:8px}
+sup a{text-decoration:none;font-size:12px;color:var(--or)}
+.todo li{margin-bottom:8px}
+.foot{font-size:13px;color:var(--soft);border-top:1px solid var(--line)}
+@media(max-width:900px){.flow{grid-template-columns:repeat(2,minmax(0,1fr))}.st::after{display:none}.grid3{grid-template-columns:1fr}}
+@media(max-width:760px){.hero,.grid2{grid-template-columns:1fr}ol.src{columns:1}}
+@media(max-width:600px){.db{grid-template-columns:1fr}table{font-size:13px}th,td{padding:6px 4px}}
+@media print{.nav{display:none}.band{padding:14px 0}body{font-size:12px}}
+@media (prefers-reduced-motion:no-preference){.ring{animation:pulse 3.2s ease-in-out infinite}@keyframes pulse{50%{opacity:.45}}}
+</style>
+</head>
+<body>
+<nav class="nav"><div class="wrap">
+  <a href="#ringkas">Satu halaman</a>
+  <a href="#celah">4 Celah v1</a>
+  <a href="#produk">Upgrade v2</a>
+  <a href="#alur">Alur &amp; API</a>
+  <a href="#skor">v1 vs v2</a>
+  <a href="#uji">Uji Live</a>
+  <a href="#tim">Rencana 36 Jam</a>
+  <a href="#sumber">Sumber</a>
+</div></nav>
+
+<header class="band" id="ringkas"><div class="wrap hero">
+  <div>
+    <p class="kick">Proposal Upgrade untuk Tim Conding · MAGMA API Hackathon 2026 · 12 Desember</p>
+    <h1>GARIS v2: dari "centang baca" ke gerbang batas pos yang beneran melindungi</h1>
+    <p class="ask">Usul: <b>pertahankan cerita Marapi/Ombudsman</b> (0 jam terbuang buat debat pivot), tapi <b>upgrade ke GARIS v2</b> untuk menutup 4 celah fatal sebelum deadline 13 Desember malam. Kerangka monorepo TypeScript &amp; uji API live sudah jalan.</p>
+    <div class="figs">
+      <div class="fg"><b>10 endpoint</b><span>MAGMA API v2 + 7 layer WMS resmi <code>pmbgi:*</code></span></div>
+      <div class="fg"><b>6/6 lulus</b><span>unit test + replay live Marapi Jan 2024</span></div>
+      <div class="fg"><b>36 jam</b><span>sisa build, deploy HTTPS &amp; video 90 detik</span></div>
+    </div>
+  </div>
+  <div class="dio" role="img" aria-label="Diorama 2.5D gunung api dengan dua cincin zona bahaya, jalur pendakian dengan pos aman hijau, pos cutoff oranye, zona merah kawah, gerbang tiket dengan papan QR basecamp, dan pendaki memegang e-tiket">
+    <svg viewBox="0 0 600 480" preserveAspectRatio="xMidYMid meet">
+      <defs>
+        <linearGradient id="cone" x1="0" x2="1"><stop offset="0" stop-color="#c98d5f"/><stop offset=".55" stop-color="#8a5634"/><stop offset="1" stop-color="#5a3520"/></linearGradient>
+        <linearGradient id="top" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="#e9cfa6"/><stop offset="1" stop-color="#c9a77a"/></linearGradient>
+        <linearGradient id="sideL" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#8a5a37"/><stop offset="1" stop-color="#5e3b23"/></linearGradient>
+        <linearGradient id="sideR" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#6d4529"/><stop offset="1" stop-color="#432a18"/></linearGradient>
+        <radialGradient id="glow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#ffb066" stop-opacity=".95"/><stop offset="1" stop-color="#ffb066" stop-opacity="0"/></radialGradient>
+      </defs>
+      <ellipse cx="300" cy="440" rx="250" ry="26" fill="#000" opacity=".12"/>
+      <path d="M60 330 L300 420 L540 330 L300 240 Z" fill="url(#top)"/>
+      <path d="M60 330 L300 420 L300 448 L60 358 Z" fill="url(#sideL)"/>
+      <path d="M300 420 L540 330 L540 358 L300 448 Z" fill="url(#sideR)"/>
+      <path d="M135 330 Q300 120 300 120 Q300 120 470 330 Q300 392 135 330 Z" fill="url(#cone)"/>
+      <path d="M300 120 Q262 210 200 318 Q170 326 135 330 Q220 200 300 120 Z" fill="#e2b083" opacity=".55"/>
+      <ellipse cx="300" cy="124" rx="26" ry="8" fill="#3b2314"/>
+      <ellipse cx="300" cy="118" rx="42" ry="19" fill="url(#glow)"/>
+      <g fill="#e9e1d4" opacity=".78"><circle cx="292" cy="96" r="12"/><circle cx="308" cy="82" r="15"/><circle cx="298" cy="62" r="11"/></g>
+      <!-- Two hazard rings: KRB + Zona Rekomendasi -->
+      <ellipse class="ring" cx="300" cy="172" rx="126" ry="46" fill="none" stroke="#b42318" stroke-width="3" stroke-dasharray="9 6"/>
+      <ellipse cx="300" cy="212" rx="158" ry="56" fill="none" stroke="#d4561f" stroke-width="2.2" stroke-dasharray="5 5" opacity=".85"/>
+      <!-- Trail & checkpoints -->
+      <path d="M232 352 C250 330 270 322 262 300 C254 278 300 270 286 246" fill="none" stroke="#4f6b3a" stroke-width="5.5" stroke-linecap="round"/>
+      <path d="M286 246 C276 226 318 214 300 190" fill="none" stroke="#d4561f" stroke-width="5.5" stroke-linecap="round"/>
+      <path d="M300 190 C292 176 306 150 300 128" fill="none" stroke="#b42318" stroke-width="5.5" stroke-linecap="round"/>
+      <circle cx="262" cy="300" r="6.5" fill="#4f6b3a" stroke="#fff" stroke-width="2"/>
+      <circle cx="286" cy="246" r="7.5" fill="#d4561f" stroke="#fff" stroke-width="2"/>
+      <!-- Basecamp Gate + QR Board -->
+      <g transform="translate(206 336)">
+        <path d="M0 22 L34 34 L34 6 L0 -6 Z" fill="#a8743f"/>
+        <path d="M34 34 L58 26 L58 -2 L34 6 Z" fill="#7b5230"/>
+        <path d="M-6 -6 L34 8 L64 -2 L24 -16 Z" fill="#d4561f"/>
+        <rect x="8" y="4" width="16" height="12" fill="#3b2a1d" transform="skewY(19)"/>
+        <rect x="38" y="8" width="14" height="14" rx="2" fill="#fffaf1" stroke="#1d1712" stroke-width="1.2"/>
+        <rect x="41" y="11" width="4" height="4" fill="#1d1712"/><rect x="46" y="16" width="4" height="4" fill="#1d1712"/>
+      </g>
+      <!-- Hiker with Pos-locked ticket -->
+      <g transform="translate(174 318)">
+        <ellipse cx="14" cy="44" rx="16" ry="5" fill="#000" opacity=".18"/>
+        <rect x="2" y="12" width="24" height="30" rx="8" fill="#d4561f"/>
+        <circle cx="14" cy="6" r="11" fill="#f6c9a0"/>
+        <circle cx="10" cy="5" r="1.6" fill="#2a1a10"/><circle cx="18" cy="5" r="1.6" fill="#2a1a10"/>
+        <rect x="24" y="18" width="16" height="11" rx="2" fill="#fffaf1" stroke="#4f6b3a" stroke-width="1.8" transform="rotate(-12 32 23)"/>
+      </g>
+      <g font-family="Inter,sans-serif" font-size="14" font-weight="650" style="paint-order:stroke" stroke="#f9f4ea" stroke-width="4">
+        <text x="586" y="120" text-anchor="end" fill="#b42318">KRB &amp; zona rekomendasi resmi</text>
+        <text x="348" y="250" fill="#d4561f">Pos Cutoff Aman</text>
+        <text x="315" y="305" fill="#4f6b3a">Pos 1 (Aman)</text>
+        <text x="86" y="294" fill="#71482c">gerbang + QR basecamp</text>
+      </g>
+    </svg>
+  </div>
+</div></header>
+
+<section class="band" id="celah" style="background:var(--card);border-block:1px solid var(--line)"><div class="wrap">
+  <h2>4 Celah GARIS v1 yang Akan Diserang Juri — dan Jawaban GARIS v2</h2>
+  <p>Cerita Marapi + Ombudsman sudah sangat kuat, tapi versi v1 masih punya empat titik lemah yang langsung bisa menjatuhkan skor Relevansi (25%), API (20%), dan Keberlanjutan (15%).</p>
+  <div class="scroll" style="margin-top:16px"><table>
+    <thead><tr><th>Celah di GARIS v1</th><th>Risiko di Meja Juri</th><th>Solusi di GARIS v2</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><b>1. Checkbox "Saya Sudah Baca"</b></td>
+        <td>Pendaki tetap bisa beli tiket ke puncak setelah klik centang; rawan dicap <i>liability shield</i> (alat cuci tangan).</td>
+        <td><b>Dynamic Pos Cutoff + Soft-Block Akuntabilitas Publik:</b> Izin otomatis terpotong di Pos Batas Aman. Jika pengelola memaksa buka zona merah, wajib isi alasan tertulis bertanda tangan <b>SHA-256</b> yang muncul sebagai banner merah di e-tiket &amp; QR publik.</td>
+      </tr>
+      <tr>
+        <td><b>2. Lingkaran Regex Gagal 40%</b></td>
+        <td>12 dari 30 teks rekomendasi berbentuk sektor/lembah. Menggambar lingkaran sendiri rawan melanggar <b>Aturan §8.3</b>.</td>
+        <td><b>Dua Lapis Transparan:</b> Lapis 1 pakai data spasial resmi (<code>/my-location</code> KRB 1–3, Lahar, Longsor + WMS <code>pmbgi:ga_rek</code> &amp; <code>KRB_GA_2023_KSP</code>). Lapis 2 hanya tampilkan teks VAR verbatim + ilustrasi jarak pos-ke-kawah.</td>
+      </tr>
+      <tr>
+        <td><b>3. API Terlalu Sempit</b></td>
+        <td>Hanya menyentuh ~4 endpoint Gunung Api (bobot API 20% kurang maksimal).</td>
+        <td><b>10 Endpoint Multi-Domain:</b> VAR, VEN, CCTV/Visual, <code>status-date</code>, <code>my-location</code> (KRB + Lahar + Longsor), <code>ground-movement</code>, WMS resmi, dan <b>OASIS CAP v1.2 Feed</b>.</td>
+      </tr>
+      <tr>
+        <td><b>4. Basecamp Manual Terlewat</b></td>
+        <td>Banyak basecamp pendakian masih pakai loket kertas/WhatsApp, belum punya sistem booking API.</td>
+        <td><b>Zero-IT QR Gate Basecamp:</b> Halaman poster QR papan status harian siap cetak (scan → lihat batas pos, CCTV kawah, &amp; manifest) di samping widget 1 baris.</td>
+      </tr>
+    </tbody>
+  </table></div>
+</div></section>
+
+<section class="band" id="produk"><div class="wrap">
+  <h2>Produk GARIS v2 &amp; Demo 90 Detik</h2>
+  <div class="grid3" style="margin-top:16px">
+    <div class="card"><h3>Konsol Pengelola + Bukti Baca</h3><ul><li>Asesmen 2-lapis tiap pos (KRB, Lahar, Longsor, jarak kawah).</li><li>Tanda tangan digital terikat <b>SHA-256 hash chain</b> anti-ubah.</li><li>Soft-Block zona merah wajib alasan tertulis.</li></ul></div>
+    <div class="card"><h3>Portal Booking &amp; QR Basecamp</h3><ul><li>Peta MapLibre GL + overlay WMS resmi <code>pmbgi:*</code>.</li><li>Foto <b>CCTV kawah terkini</b> langsung di layar keputusan.</li><li>E-tiket QR terkunci ke Pos Batas Aman.</li></ul></div>
+    <div class="card"><h3>Replay Recall &amp; Manifest SAR</h3><ul><li>Replay arsip asli Marapi Jan 2024 (3 km → 4,5 km) dari <code>var/filter</code>.</li><li>Booking terdampak otomatis jadi <code>RECALL_REQUIRED</code>.</li><li>Webhook <b>HMAC-SHA256</b> + ekspor CSV Manifest SAR.</li></ul></div>
+  </div>
+  <div class="card" style="margin-top:18px">
+    <h3>Checklist Anti-Diskualifikasi (§7 – §10)</h3>
+    <p style="margin:0">Token &amp; <code>Secret Key</code> hanya di server <code>.env</code> (tidak pernah di browser) · Konsol pengelola dilindungi JWT + Zod · Atribusi <i>"Sumber: MAGMA Indonesia, PVMBG"</i> + waktu cache + <i>"Bukan kanal peringatan resmi PVMBG"</i> di setiap layar · 100% stack open-source (MapLibre + OSM ODbL + Node 24).</p>
+  </div>
+</div></section>
+
+<section class="band" id="alur" style="background:var(--card);border-block:1px solid var(--line)"><div class="wrap">
+  <h2>Alur Sistem &amp; Pemanfaatan 10 Endpoint MAGMA API v2</h2>
+  <div class="flow">
+    <div class="st"><b>MAGMA API + Cache</b><small><code>volcano/list</code>, <code>status-date</code>, <code>var</code>, <code>ven</code>, <code>visual</code>, <code>CAP</code></small></div>
+    <div class="st"><b>Spasial Resmi</b><small><code>/my-location</code> per pos + WMS <code>pmbgi:ga_rek</code> &amp; <code>KRB_GA_2023_KSP</code></small></div>
+    <div class="st hot"><b>Bukti Baca &amp; Cutoff</b><small>SHA-256 audit chain + Soft-Block zona merah</small></div>
+    <div class="st"><b>Gerbang Izin</b><small>Portal booking, <code>POST /api/cek-izin</code>, widget 1 baris, QR Basecamp</small></div>
+    <div class="st"><b>Recall SAR</b><small>Webhook HMAC-SHA256 + ekspor CSV manifest</small></div>
+  </div>
+</div></section>
+
+<section class="band" id="skor"><div class="wrap grid2">
+  <div>
+    <h2>Proyeksi Skor: GARIS v1 vs GARIS v2</h2>
+    <div class="legend"><span><i style="background:var(--soft)"></i>GARIS v1</span><span><i style="background:var(--or)"></i>GARIS v2</span></div>
+    <div id="dumb"></div>
+    <p class="note">Skala 1–5 sesuai bobot resmi guidebook. Estimasi internal tim untuk memandu prioritas build.</p>
+  </div>
+  <div class="card">
+    <h3>Kenapa v2 Lebih Aman di Juri?</h3>
+    <p>v1 sudah unggul di narasi masalah (Relevansi), tapi tertahan di Teknis/API karena hanya memakai sedikit endpoint dan rawan aturan §8.3. Dengan <b>GARIS v2</b>, kita tetap membawa narasi Marapi yang sama, namun membuktikan integrasi penuh 10 endpoint + 7 layer WMS resmi PVMBG yang baru saja dibagikan panitia.</p>
+  </div>
+</div></section>
+
+<section class="band" id="uji" style="background:var(--card);border-block:1px solid var(--line)"><div class="wrap">
+  <h2>Uji Live &amp; Verifikasi yang Sudah Dijalankan (12 Desember)</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Uji</th><th>Apa yang Dicek</th><th>Hasil Nyata</th><th>Status</th></tr></thead>
+    <tbody id="tests"></tbody>
+  </table></div>
+</div></section>
+
+<section class="band" id="tim"><div class="wrap grid2">
+  <div>
+    <h2>Pembagian Tugas, Sisa 36 Jam</h2>
+    <div class="scroll"><table><thead><tr><th>Anggota</th><th>Fokus Utama</th></tr></thead><tbody>
+      <tr><td><b>Raditya</b></td><td>Backend proxy/cache MAGMA, poller, <code>/my-location</code>, <code>/cek-izin</code>, webhook HMAC</td></tr>
+      <tr><td><b>Ikhsan</b></td><td>Peta MapLibre + WMS <code>pmbgi:*</code>, Portal Booking contoh, QR Basecamp, Widget</td></tr>
+      <tr><td><b>Maharaka</b></td><td>Konsol Pengelola (JWT), Bukti Baca SHA-256, Replay Marapi, Manifest SAR</td></tr>
+      <tr><td><b>Arya</b></td><td>Verifikasi §7–§10, <code>npm audit</code>, daftar lisensi, skrip &amp; video demo 90 detik</td></tr>
+    </tbody></table></div>
+  </div>
+  <div>
+    <h2>Keputusan Hari Ini</h2>
+    <ol class="todo">
+      <li>Sepakat pakai kerangka <b>GARIS v2</b> yang sudah jalan di repo lokal.</li>
+      <li>Konfirmasi cepat ke panitia soal format grid/header tile WMS <code>pmbgi:ga_rek</code>.</li>
+      <li>Deploy HTTPS (mis. Railway/Fly/VPS) agar siap diuji juri.</li>
+      <li>Rekam video demo 90 detik + finalisasi dokumentasi sebelum 13 Desember malam.</li>
+    </ol>
+  </div>
+</div></section>
+
+<section class="band" id="sumber" style="background:var(--card);border-top:1px solid var(--line)"><div class="wrap">
+  <h2>Sumber</h2>
+  <ol class="src">
+    <li>Peraturan dan Ketentuan MAGMA API Hackathon 2026 (PVMBG – Kementerian ESDM).</li>
+    <li>Dokumentasi MAGMA Open API v2 (Postman): <a href="https://documenter.getpostman.com/view/8106830/2sBY4Mu1rW">documenter.getpostman.com</a>.</li>
+    <li>Mongabay (15 Des 2023), temuan maladministrasi Ombudsman Sumbar pada izin pendakian Marapi.</li>
+    <li>ESDM &amp; PVMBG (2023–2024), arsip rekomendasi radius 3 km dan kenaikan ke 4,5 km Gunung Marapi.</li>
+  </ol>
+</div></section>
+
+<footer class="band foot"><div class="wrap">Proposal internal Tim Conding · MAGMA API Hackathon 2026 · Sumber data kebencanaan: MAGMA Indonesia, PVMBG.</div></footer>
+
+<script>
+{
+const crit=[["Relevansi (25%)",4,5],["Inovasi (20%)",4,5],["Pemakaian API (20%)",3,5],["Teknis & Keamanan (20%)",3,4],["Keberlanjutan (15%)",3,4],["Total Berbobot",3.45,4.65]];
+document.getElementById('dumb').innerHTML=crit.map(([n,a,b])=>{const d=n.startsWith('Total')?2:0;const x=v=>((v-1)/4*92+4);return `<div class="db"><span>${n} <b>${a.toFixed(d)} → ${b.toFixed(d)}</b></span><div class="track"><div class="link" style="left:${x(a)}%;width:${x(b)-x(a)}%"></div><div class="dot k" style="left:${x(a)}%"></div><div class="dot g" style="left:${x(b)}%"></div></div></div>`}).join('');
+const tests=[
+  ["Login & Token Cache","Autentikasi ke MAGMA API & simpan token di SQLite (1x/jam)","Berhasil, token tersimpan & dipakai ulang","ok"],
+  ["Daftar Gunung Hero","Cocokkan kode Marapi, Semeru, Merapi, Rinjani di volcano/list","MAR, SMR, MER, RIN cocok 100%","ok"],
+  ["Arsip Marapi Jan 2024","Cek ketersediaan histori var/filter Marapi Jan 2024","15 laporan ditemukan","ok"],
+  ["My-Location & CAP Feed","Cek /my-location Marapi & OASIS CAP v1.2 XML feed","KRB 2 + Longsor Menengah; 15 entri CAP","ok"],
+  ["Unit Test & E2E Probe","6 unit test + probe server produksi (401 auth + replay Marapi)","6/6 lulus; 5 booking terdampak saat replay","ok"],
+  ["Tile WMS pmbgi:ga_rek","Uji GetMap WMS langsung dengan bbox uji","403 pada bbox non-grid; perlu cek grid panitia (Lapis 1 /my-location tetap jalan)","warn"]
+];
+const tag={ok:'<span class="tag ok">selesai</span>',warn:'<span class="tag">perlu dicek</span>'};
+document.getElementById('tests').innerHTML=tests.map(([a,b,c,s])=>`<tr><td><b>${a}</b></td><td>${b}</td><td>${c}</td><td>${tag[s]}</td></tr>`).join('');
+}
+</script>
+</body>
+</html>

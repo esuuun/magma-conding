@@ -1,0 +1,241 @@
+@import 'maplibre-gl/dist/maplibre-gl.css';
+
+:root {
+  --bg: #f9f4ea;
+  --ink: #1d1712;
+  --soft: #5e5246;
+  --line: #e3d7c3;
+  --card: #fffaf1;
+  --brown: #71482c;
+  --or: #d4561f;
+  --orbg: #fbe3d3;
+  --ok: #3f622c;
+  --okbg: #e7f1df;
+  --warn: #9a5b13;
+  --warnbg: #fdf1d6;
+  --danger: #b42318;
+  --dangerbg: #fee4e2;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 15px/1.6 'Inter', system-ui, sans-serif;
+}
+
+h1, h2, h3, h4 {
+  font-family: 'Fraunces', Georgia, serif;
+  margin: 0 0 8px;
+  line-height: 1.15;
+}
+
+code, pre, .mono {
+  font-family: 'JetBrains Mono', monospace;
+}
+
+.compliance-bar {
+  background: #1d1712;
+  color: #f9f4ea;
+  padding: 8px 20px;
+  font-size: 12.5px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.compliance-bar .pill {
+  background: #3a2e24;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.compliance-bar .pill.stale {
+  background: var(--danger);
+  color: #fff;
+}
+
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: rgba(249, 244, 234, 0.94);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--line);
+}
+
+.topbar-inner {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 12px 20px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.brand {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.brand strong {
+  font-family: 'Fraunces', serif;
+  font-size: 22px;
+  color: var(--or);
+}
+
+.nav-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.nav-btn {
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  padding: 7px 13px;
+  border-radius: 8px;
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.nav-btn.active {
+  background: var(--or);
+  color: #fff;
+  border-color: var(--or);
+}
+
+.container {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 22px 20px 60px;
+}
+
+.grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+
+@media (max-width: 960px) {
+  .grid-2, .grid-4 {
+    grid-template-columns: 1fr;
+  }
+}
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 18px;
+}
+
+.badge {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.badge.safe { background: var(--okbg); color: var(--ok); }
+.badge.caution { background: var(--warnbg); color: var(--warn); }
+.badge.danger { background: var(--dangerbg); color: var(--danger); }
+.badge.or { background: var(--orbg); color: var(--or); }
+
+.btn {
+  border: 1px solid var(--brown);
+  background: var(--brown);
+  color: #fff;
+  padding: 9px 16px;
+  border-radius: 8px;
+  font-weight: 600;
+  cursor: pointer;
+  font-size: 14px;
+}
+
+.btn.primary {
+  background: var(--or);
+  border-color: var(--or);
+}
+
+.btn.outline {
+  background: transparent;
+  color: var(--brown);
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.input, select, textarea {
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+}
+
+.alert-red {
+  background: var(--dangerbg);
+  border: 2px solid var(--danger);
+  color: #7a140d;
+  padding: 14px 16px;
+  border-radius: 12px;
+  margin-bottom: 16px;
+}
+
+.alert-warn {
+  background: var(--warnbg);
+  border: 1px solid #e0a84b;
+  color: #6b3e08;
+  padding: 12px 14px;
+  border-radius: 10px;
+  margin-bottom: 14px;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+
+th, td {
+  text-align: left;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+
+th {
+  color: var(--soft);
+  font-weight: 600;
+}
+
+.map-box {
+  width: 100%;
+  height: 430px;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+}
