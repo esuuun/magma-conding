@@ -1,0 +1,58 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import cookieParser from 'cookie-parser';
+import cors from 'cors';
+import express from 'express';
+import helmet from 'helmet';
+import { config } from './config.js';
+import { seedDatabase } from './db/seed.js';
+import { cekIzinRouter } from './routes/cekIzin.js';
+import { managerRouter } from './routes/manager.js';
+import { publicRouter } from './routes/public.js';
+import { rereadRouter } from './routes/reread.js';
+import { tilesHealthRouter } from './routes/tilesHealth.js';
+import { widgetRouter } from './routes/widget.js';
+import { ensureFreshMagmaData } from './services/workerEngine.js';
+
+seedDatabase();
+
+export const app = express();
+
+app.set('trust proxy', 1);
+
+app.use(
+  helmet({
+    contentSecurityPolicy: false,
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+  })
+);
+app.use(cors({ origin: config.CORS_ORIGIN === '*' ? true : config.CORS_ORIGIN, credentials: true }));
+app.use(cookieParser());
+app.use(express.json({ limit: '100kb' }));
+
+if (config.isVercel) {
+  app.use('/api', (req, _res, next) => {
+    if (req.path.startsWith('/tiles/wms')) {
+      next();
+      return;
+    }
+    ensureFreshMagmaData(8000).then(() => next(), () => next());
+  });
+}
+
+app.use('/api', cekIzinRouter);
+app.use('/api/public', publicRouter);
+app.use('/api/reread', rereadRouter);
+app.use('/api/manager', managerRouter);
+app.use('/api', tilesHealthRouter);
+app.use('/', widgetRouter);
+
+const webDist = path.join(config.rootDir, 'apps', 'web', 'dist');
+if (!config.isVercel && fs.existsSync(webDist)) {
+  app.use(express.static(webDist));
+  app.get('*', (_req, res) => {
+    res.sendFile(path.join(webDist, 'index.html'));
+  });
+}
+
+export default app;

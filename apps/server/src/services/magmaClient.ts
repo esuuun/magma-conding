@@ -49,6 +49,23 @@ export async function getMagmaToken(): Promise<string> {
     }
   }
 
+  // Reuse pre-cached MAGMA Bearer token from env (e.g. Vercel cold start) before hitting /api/login/stakeholder
+  if (config.MAGMA_CACHED_TOKEN) {
+    const plain = config.MAGMA_CACHED_TOKEN.startsWith('enc:v1:')
+      ? decryptSecret(config.MAGMA_CACHED_TOKEN)
+      : config.MAGMA_CACHED_TOKEN;
+    const expiredAt = config.MAGMA_CACHED_TOKEN_EXPIRES_AT ?? '2026-12-14T00:00:00Z';
+    const expMs = Date.parse(expiredAt.replace(' ', 'T') + (expiredAt.endsWith('Z') ? '' : 'Z'));
+    if (Number.isNaN(expMs) || expMs > Date.now() + 60_000) {
+      db.prepare(
+        `INSERT INTO magma_tokens (id, token, expired_at, obtained_at)
+         VALUES (1, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET token = excluded.token, expired_at = excluded.expired_at, obtained_at = excluded.obtained_at`
+      ).run(encryptSecret(plain), expiredAt, new Date().toISOString());
+      return plain;
+    }
+  }
+
   const nowMs = Date.now();
   if (nowMs - lastLoginAttemptMs < 60 * 60 * 1000 && row?.token) {
     return decryptSecret(row.token);

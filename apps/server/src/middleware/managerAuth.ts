@@ -18,7 +18,7 @@ export function issueManagerCookies(res: Response, manager: ManagerSession) {
   const accessToken = jwt.sign(manager, config.JWT_SECRET, { expiresIn: '15m' });
   const refreshToken = jwt.sign({ id: manager.id, type: 'refresh' }, config.JWT_SECRET, { expiresIn: '8h' });
   const csrfToken = crypto.randomBytes(24).toString('hex');
-  const isProd = process.env.NODE_ENV === 'production';
+  const isProd = process.env.NODE_ENV === 'production' || process.env.VERCEL === '1';
 
   res.cookie('garis_access', accessToken, {
     httpOnly: true,

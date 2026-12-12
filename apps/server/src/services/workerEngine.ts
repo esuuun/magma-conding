@@ -199,3 +199,29 @@ export function startWorkerLoops() {
   setInterval(() => safeRun(pollVarOnce), config.POLL_VAR_S * 1000);
   setInterval(() => safeRun(pollVisualForHeroVolcanoes), config.POLL_VISUAL_S * 1000);
 }
+
+let lastSyncMs = 0;
+let inFlightSync: Promise<void> | null = null;
+
+export async function ensureFreshMagmaData(maxWaitMs = 8000): Promise<void> {
+  const now = Date.now();
+  const cctvCount = (db.prepare('SELECT COUNT(*) as cnt FROM cctv_frames').get() as { cnt: number }).cnt;
+  const needsSync = cctvCount === 0 || now - lastSyncMs > config.POLL_VAR_S * 1000;
+  if (!needsSync) return;
+
+  if (!inFlightSync) {
+    inFlightSync = (async () => {
+      try {
+        await Promise.allSettled([pollVarOnce(), pollVisualForHeroVolcanoes()]);
+        lastSyncMs = Date.now();
+      } finally {
+        inFlightSync = null;
+      }
+    })();
+  }
+
+  await Promise.race([
+    inFlightSync,
+    new Promise<void>((resolve) => setTimeout(resolve, maxWaitMs)),
+  ]);
+}
