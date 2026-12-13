@@ -106,6 +106,12 @@ describe('after the first MAGMA poll', () => {
     await expect(magmaClient.getMagmaToken()).rejects.toThrow('MAGMA_LOGIN_THROTTLED');
     expect(fake.loginCount).toBe(1);
   });
+
+  it('takes token expiry from the JWT exp claim over MAGMA expired_at', () => {
+    const payload = Buffer.from(JSON.stringify({ exp: Date.parse('2026-12-14T00:00:00Z') / 1000 })).toString('base64url');
+    expect(magmaClient.tokenExpiry(`h.${payload}.s`, '2026-12-13 00:00:00')).toBe('2026-12-14T00:00:00.000Z');
+    expect(magmaClient.tokenExpiry('not-a-jwt', '2026-12-13 00:00:00')).toBe('2026-12-13 00:00:00');
+  });
 });
 
 describe('manager decision and recall', () => {

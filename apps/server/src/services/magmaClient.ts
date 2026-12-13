@@ -74,8 +74,23 @@ async function login(): Promise<string> {
   const json = (await res.json()) as { token?: string; expired_at?: string };
   if (!json.token) throw new Error('MAGMA login missing token');
 
-  storeToken(json.token, json.expired_at ?? new Date(Date.now() + 24 * 3600 * 1000).toISOString());
+  storeToken(json.token, tokenExpiry(json.token, json.expired_at));
   return json.token;
+}
+
+/**
+ * MAGMA's `expired_at` can disagree with the token itself (seen: "2026-12-13 00:00:00"
+ * for a token whose JWT exp is 2026-12-14 00:00 UTC), which made a fresh token look expired
+ * and every poll hit the login cooldown. Trust the JWT `exp` claim when present.
+ */
+export function tokenExpiry(token: string, expiredAt?: string | null): string {
+  try {
+    const payload = JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString('utf8'));
+    if (typeof payload.exp === 'number') return new Date(payload.exp * 1000).toISOString();
+  } catch {
+    // Not a JWT: fall back to the value MAGMA sent
+  }
+  return expiredAt ?? new Date(Date.now() + 24 * 3600 * 1000).toISOString();
 }
 
 export async function getMagmaToken(): Promise<string> {
@@ -87,7 +102,7 @@ export async function getMagmaToken(): Promise<string> {
   // Pre-issued token from the environment (needed on serverless, where the disk does not persist)
   if (config.MAGMA_CACHED_TOKEN && getState('magma_env_token_rejected') !== 'true') {
     const plain = decryptSecret(config.MAGMA_CACHED_TOKEN);
-    const expiredAt = config.MAGMA_CACHED_TOKEN_EXPIRES_AT ?? '2026-12-14 07:00:00';
+    const expiredAt = tokenExpiry(plain, config.MAGMA_CACHED_TOKEN_EXPIRES_AT ?? '2026-12-14 07:00:00');
     if (isUsable(expiredAt)) {
       storeToken(plain, expiredAt);
       return plain;

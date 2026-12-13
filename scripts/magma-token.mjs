@@ -19,6 +19,12 @@ if (!res.ok) {
   console.error(`Login gagal (HTTP ${res.status}). Jangan diulang lebih dari sekali per jam.`);
   process.exit(1);
 }
-const { token, expired_at: expiredAt } = await res.json();
+const { token, expired_at: magmaExpiredAt } = await res.json();
+// MAGMA's expired_at can be earlier than the token's real expiry; prefer the JWT exp claim.
+let expiredAt = magmaExpiredAt;
+try {
+  const { exp } = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
+  if (typeof exp === 'number') expiredAt = new Date(exp * 1000).toISOString();
+} catch {}
 console.log(`MAGMA_CACHED_TOKEN=${token}`);
 console.log(`MAGMA_CACHED_TOKEN_EXPIRES_AT=${expiredAt ?? ''}`);
