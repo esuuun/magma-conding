@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
 
 interface MapPost {
@@ -88,19 +88,46 @@ export function RouteMap({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
+  const markersRef = useRef<maplibregl.Marker[]>([]);
+  const fittedKeyRef = useRef<string | null>(null);
+  const [styleReady, setStyleReady] = useState(false);
 
+  // Parents usually build `posts` inline, so its identity changes on every render (for example
+  // on each keystroke in a form on the same page). Key everything on content, not identity,
+  // so the map is created once and never reloads while the user types.
+  const postsKey = JSON.stringify(posts);
+  const stablePosts = useMemo(() => posts, [postsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const hasPosts = posts.length > 0;
+
+  // 1. Create the map once.
   useEffect(() => {
-    if (!ref.current || posts.length === 0) return;
-
+    if (!ref.current || !hasPosts) return;
+    const first = stablePosts[Math.min(1, stablePosts.length - 1)];
     const map = new maplibregl.Map({
       container: ref.current,
       style: 'https://tiles.openfreemap.org/styles/positron',
-      center: [posts[Math.min(1, posts.length - 1)].lon, posts[Math.min(1, posts.length - 1)].lat],
+      center: [first.lon, first.lat],
       zoom: 12,
     });
+    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
+    map.on('load', () => setStyleReady(true));
+    mapRef.current = map;
+    return () => {
+      markersRef.current = [];
+      fittedKeyRef.current = null;
+      mapRef.current = null;
+      setStyleReady(false);
+      map.remove();
+    };
+    // Only (re)create when the map first gets posts; content changes are drawn by the effects below.
+  }, [hasPosts]); // eslint-disable-line react-hooks/exhaustive-deps
 
-    map.on('load', () => {
-      const addWms = (id: string, layer: string, visible: boolean) => {
+  // 2. WMS layers: added once, visibility toggled in place.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleReady) return;
+    const ensureWms = (id: string, layer: string, visible: boolean) => {
+      if (!map.getSource(id)) {
         map.addSource(id, {
           type: 'raster',
           tiles: [
@@ -122,74 +149,67 @@ export function RouteMap({
           },
           layout: { visibility: visible ? 'visible' : 'none' },
         });
-      };
-
-      addWms('wms-garek', 'pmbgi:ga_rek', showGaRek);
-      addWms('wms-krb', 'pmbgi:KRB_GA_2023_KSP', showKrb);
-
-      const limitIdx = posts.findIndex((p) => p.id === limitPostId);
-      const splitIdx = limitIdx >= 0 ? limitIdx : 0;
-
-      const permittedCoords = posts.slice(0, splitIdx + 1).map((p) => [p.lon, p.lat]);
-      const beyondCoords = [...posts.slice(splitIdx).map((p) => [p.lon, p.lat]), [craterLon, craterLat]];
-
-      if (permittedCoords.length >= 2) {
-        map.addSource('route-ok', {
-          type: 'geojson',
-          data: { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: permittedCoords } },
-        });
-        map.addLayer({
-          id: 'route-ok-line',
-          type: 'line',
-          source: 'route-ok',
-          paint: { 'line-color': '#111C24', 'line-width': 3.5 },
-        });
+      } else {
+        map.setLayoutProperty(`${id}-layer`, 'visibility', visible ? 'visible' : 'none');
       }
+    };
+    ensureWms('wms-garek', 'pmbgi:ga_rek', showGaRek);
+    ensureWms('wms-krb', 'pmbgi:KRB_GA_2023_KSP', showKrb);
+  }, [styleReady, showGaRek, showKrb]);
 
-      if (beyondCoords.length >= 2) {
-        map.addSource('route-beyond', {
-          type: 'geojson',
-          data: { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: beyondCoords } },
-        });
-        map.addLayer({
-          id: 'route-beyond-line',
-          type: 'line',
-          source: 'route-beyond',
-          paint: { 'line-color': '#E2480C', 'line-width': 2.5, 'line-dasharray': [4, 4] },
-        });
-      }
-
-      new maplibregl.Marker({ element: createCraterMarkerElement(volcanoName), anchor: 'left' })
-        .setLngLat([craterLon, craterLat])
-        .addTo(map);
-
-      for (const p of posts) {
-        const isLimit = p.id === limitPostId;
-        new maplibregl.Marker({
-          element: createPostMarkerElement(p, isLimit, isOverride),
-          anchor: 'center',
-        })
-          .setLngLat([p.lon, p.lat])
-          .setPopup(new maplibregl.Popup().setHTML(`<strong>${p.name}</strong><br/>${p.permitted ? 'Termasuk izin' : 'Tidak termasuk izin'}`))
-          .addTo(map);
-      }
-
-      const bounds = new maplibregl.LngLatBounds([craterLon, craterLat], [craterLon, craterLat]);
-      for (const p of posts) bounds.extend([p.lon, p.lat]);
-      map.fitBounds(bounds, { padding: { top: 56, bottom: 56, left: 72, right: 72 }, maxZoom: 12.2, duration: 0 });
-    });
-
-    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
-    mapRef.current = map;
-    return () => map.remove();
-  }, [posts, limitPostId, craterLat, craterLon, volcanoName, isOverride]);
-
+  // 3. Route lines and markers: redrawn in place when the data or the limit changes.
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !map.isStyleLoaded()) return;
-    if (map.getLayer('wms-garek-layer')) map.setLayoutProperty('wms-garek-layer', 'visibility', showGaRek ? 'visible' : 'none');
-    if (map.getLayer('wms-krb-layer')) map.setLayoutProperty('wms-krb-layer', 'visibility', showKrb ? 'visible' : 'none');
-  }, [showGaRek, showKrb]);
+    if (!map || !styleReady || stablePosts.length === 0) return;
+
+    const limitIdx = stablePosts.findIndex((p) => p.id === limitPostId);
+    const splitIdx = limitIdx >= 0 ? limitIdx : 0;
+    const permittedCoords = stablePosts.slice(0, splitIdx + 1).map((p) => [p.lon, p.lat]);
+    const beyondCoords = [...stablePosts.slice(splitIdx).map((p) => [p.lon, p.lat]), [craterLon, craterLat]];
+
+    const setLine = (id: string, coords: number[][], paint: Record<string, unknown>) => {
+      const data = { type: 'Feature' as const, properties: {}, geometry: { type: 'LineString' as const, coordinates: coords } };
+      const source = map.getSource(id) as maplibregl.GeoJSONSource | undefined;
+      if (coords.length < 2) {
+        if (map.getLayer(`${id}-line`)) map.removeLayer(`${id}-line`);
+        if (source) map.removeSource(id);
+        return;
+      }
+      if (source) {
+        source.setData(data);
+      } else {
+        map.addSource(id, { type: 'geojson', data });
+        map.addLayer({ id: `${id}-line`, type: 'line', source: id, paint: paint as any });
+      }
+    };
+    setLine('route-ok', permittedCoords, { 'line-color': '#111C24', 'line-width': 3.5 });
+    setLine('route-beyond', beyondCoords, { 'line-color': '#E2480C', 'line-width': 2.5, 'line-dasharray': [4, 4] });
+
+    for (const m of markersRef.current) m.remove();
+    const markers: maplibregl.Marker[] = [
+      new maplibregl.Marker({ element: createCraterMarkerElement(volcanoName), anchor: 'left' })
+        .setLngLat([craterLon, craterLat])
+        .addTo(map),
+    ];
+    for (const p of stablePosts) {
+      markers.push(
+        new maplibregl.Marker({ element: createPostMarkerElement(p, p.id === limitPostId, isOverride), anchor: 'center' })
+          .setLngLat([p.lon, p.lat])
+          .setPopup(new maplibregl.Popup().setHTML(`<strong>${p.name}</strong><br/>${p.permitted ? 'Termasuk izin' : 'Tidak termasuk izin'}`))
+          .addTo(map)
+      );
+    }
+    markersRef.current = markers;
+
+    // Fit the camera only when the geometry changes, not when the limit changes, so the view doesn't jump.
+    const fitKey = JSON.stringify([stablePosts.map((p) => [p.lon, p.lat]), craterLon, craterLat]);
+    if (fittedKeyRef.current !== fitKey) {
+      fittedKeyRef.current = fitKey;
+      const bounds = new maplibregl.LngLatBounds([craterLon, craterLat], [craterLon, craterLat]);
+      for (const p of stablePosts) bounds.extend([p.lon, p.lat]);
+      map.fitBounds(bounds, { padding: { top: 56, bottom: 56, left: 72, right: 72 }, maxZoom: 12.2, duration: 0 });
+    }
+  }, [styleReady, stablePosts, limitPostId, craterLat, craterLon, volcanoName, isOverride]);
 
   return <div ref={ref} style={{ width: '100%', height: 320, borderRadius: 16, overflow: 'hidden' }} />;
 }

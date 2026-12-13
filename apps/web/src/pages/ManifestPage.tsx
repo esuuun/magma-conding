@@ -16,18 +16,34 @@ export function ManifestPage() {
 
   useEffect(() => {
     setError(null);
-    fetch(`/api/manager/manifest?route_id=${routeId}&date=${climbDate}`, { credentials: 'include' })
-      .then(async (r) => {
-        if (r.status === 401) {
-          nav('/konsol/masuk');
-          return;
-        }
-        const d = await r.json();
-        setRows(d.rows ?? []);
-        if (!r.ok) setError(d.error?.message ?? 'Manifest tidak bisa dimuat.');
+    // Typing a year in the date field fires a change per digit (0002, 0020, 0202, 2026...).
+    // Wait until the input settles, and drop answers to older requests so they cannot
+    // overwrite the newest one.
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      fetch(`/api/manager/manifest?route_id=${encodeURIComponent(routeId)}&date=${encodeURIComponent(climbDate)}`, {
+        credentials: 'include',
+        signal: controller.signal,
       })
-      .catch(() => setError('Tidak ada koneksi.'));
-  }, [routeId, climbDate]);
+        .then(async (r) => {
+          if (r.status === 401) {
+            nav('/konsol/masuk');
+            return;
+          }
+          const d = await r.json();
+          if (controller.signal.aborted) return;
+          setRows(d.rows ?? []);
+          if (!r.ok) setError(d.error?.message ?? 'Manifest tidak bisa dimuat.');
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setError('Tidak ada koneksi.');
+        });
+    }, 300);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [routeId, climbDate]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <DesktopShell manager={manager}>
