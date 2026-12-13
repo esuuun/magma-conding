@@ -10,6 +10,7 @@ export function CctvCard({
   cctv: { station?: string; sensor?: string; url?: string; captured_at?: string | null } | null;
 }) {
   const [open, setOpen] = useState(false);
+  const [broken, setBroken] = useState(false); // the camera host may be unreachable from the viewer
 
   const ageHours = cctv?.captured_at
     ? Math.floor((Date.now() - Date.parse(cctv.captured_at)) / 3600000)
@@ -81,12 +82,13 @@ export function CctvCard({
           </div>
         </div>
 
-        {cctv?.url ? (
+        {cctv?.url && !broken ? (
           <motion.img
             initial={{ opacity: 0 }}
             animate={{ opacity: 0.7 }}
             transition={{ duration: 0.4 }}
             src={cctv.url}
+            onError={() => setBroken(true)}
             alt={`CCTV ${cctv.station ?? 'Kawah'}`}
             style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
           />
@@ -106,12 +108,16 @@ export function CctvCard({
         )}
 
         <div style={{ zIndex: 2, fontSize: 12.5, color: 'rgba(255,255,255,0.92)', marginTop: 'auto' }}>
-          {cctv?.captured_at ? `MAGMA · ${formatWib(cctv.captured_at)}` : COPY.cctv.empty}
+          {broken
+            ? 'Gambar CCTV tidak bisa dimuat dari MAGMA.'
+            : cctv?.captured_at
+              ? `MAGMA · ${formatWib(cctv.captured_at)}`
+              : COPY.cctv.empty}
         </div>
       </motion.div>
 
       <AnimatePresence>
-        {open && cctv?.url && (
+        {open && cctv?.url && !broken && (
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}

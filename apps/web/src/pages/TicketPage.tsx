@@ -126,12 +126,12 @@ export function TicketPage() {
           <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto minmax(0, 1fr)', alignItems: 'end', gap: 8, marginTop: 14 }}>
             <div style={{ minWidth: 0 }}>
               <div style={{ fontSize: 11.5, opacity: 0.8 }}>Dari</div>
-              <div style={{ fontSize: 20, fontWeight: 600, overflowWrap: 'anywhere' }}>{ticket.route_name?.replace(/^Jalur\s+/i, '')}</div>
+              <div style={{ fontSize: 'clamp(16px, 4.6vw, 20px)', fontWeight: 600, overflowWrap: 'anywhere' }}>{ticket.route_name?.replace(/^Jalur\s+/i, '')}</div>
             </div>
             <ArrowRight size={18} style={{ marginBottom: 6 }} />
             <div style={{ minWidth: 0, textAlign: 'right' }}>
               <div style={{ fontSize: 11.5, opacity: 0.8 }}>Sampai</div>
-              <div style={{ fontSize: 20, fontWeight: 600, overflowWrap: 'anywhere' }}>{ticket.permit_post_name ?? 'Belum ada izin'}</div>
+              <div style={{ fontSize: 'clamp(16px, 4.6vw, 20px)', fontWeight: 600, overflowWrap: 'anywhere' }}>{ticket.permit_post_name ?? 'Belum ada izin'}</div>
             </div>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8, marginTop: 14 }}>
