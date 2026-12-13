@@ -51,6 +51,7 @@ Versi diambil dari paket yang terpasang (`package-lock.json`).
 |---|---|---|---|
 | MAGMA Open API v2 (PVMBG) | Status, rekomendasi, CCTV, zona bahaya, WMS | Kredensial peserta, sesuai ketentuan lomba | - |
 | OpenFreeMap (gaya Positron) | Peta dasar | Proyek sumber terbuka, layanan publik gratis | Self-host OpenFreeMap |
+| Vercel (hosting demo) | Menjalankan versi daring | Layanan proprietary, dipilih karena gratis dan deploy otomatis dari git selama lomba | Docker (`Dockerfile`) di server sendiri atau Coolify. Bedanya: server dikelola sendiri, dan basis data SQLite menetap |
 | Data OpenStreetMap | Peta dasar dan jalur | ODbL 1.0 | - |
 
 Huruf Plus Jakarta Sans dan JetBrains Mono (SIL OFL 1.1) disajikan dari aplikasi sendiri lewat paket `@fontsource`.

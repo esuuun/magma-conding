@@ -2,6 +2,17 @@
 
 **Tim Conding, MAGMA API Hackathon 2026**
 
+## Bahan pengumpulan
+
+| Bahan | Lokasi |
+|---|---|
+| Aplikasi siap pakai | https://magma-conding.vercel.app |
+| Demonstrasi (tutorial interaktif) | [Bagian 4, Cara mencoba](#4-cara-mencoba) |
+| Kode sumber dan riwayat git | repository ini (`apps/`, `packages/`, `api/`, `scripts/`) |
+| Dokumentasi | README ini |
+| Komponen, versi, lisensi | [docs/LICENSES_AND_COMPONENTS.md](docs/LICENSES_AND_COMPONENTS.md) |
+| Catatan keamanan | [docs/SECURITY_AUDIT.md](docs/SECURITY_AUDIT.md) |
+
 ## 1. Masalah yang diselesaikan
 
 Saat Gunung Marapi erupsi pada Desember 2023, rekomendasi PVMBG sudah berlaku tetapi sistem izin pendakian tidak membacanya. GARIS meneruskan data resmi MAGMA Indonesia, PVMBG ke gerbang izin pendakian, baik booking daring maupun basecamp.
@@ -70,7 +81,7 @@ Instance serverless tidak mengingat login terakhir, jadi login MAGMA dimatikan d
 2. Isi `MAGMA_CACHED_TOKEN`, `MAGMA_CACHED_TOKEN_EXPIRES_AT`, `TOKEN_ENC_KEY`, `JWT_SECRET`, `MAGMA_APP_ID`, `MAGMA_SECRET_KEY`, dan `DEMO_MANAGER_PASSWORD` di Vercel.
 3. Redeploy.
 
-Tanpa token, aplikasi menampilkan "Belum ada data MAGMA", bukan data contoh.
+Jika API MAGMA tidak terjangkau atau token habis, versi Vercel menampilkan **arsip** data MAGMA yang diambil 13 Desember 2026, dengan banner ARSIP dan waktu pengambilannya di setiap halaman (`ARCHIVE_FALLBACK`). Arsip tidak pernah ditampilkan sebagai data terkini: `freshness.state` tetap `stale` di API. Di luar Vercel fitur ini mati, sehingga tanpa token aplikasi menampilkan "Belum ada data MAGMA".
 
 Keterbatasan: basis data di Vercel ada di `/tmp`, jadi pemesanan dan tanda tangan bisa hilang saat instance berganti. Untuk data yang menetap, pakai `Dockerfile` (atau `render.yaml`).
 

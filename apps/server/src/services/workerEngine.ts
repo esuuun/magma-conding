@@ -1,9 +1,10 @@
 import crypto from 'node:crypto';
 import { computeRouteLimit, computeVersionHash, evaluatePostState, normaliseRecText, Post, PostCheck } from '@garis/core';
 import { config } from '../config.js';
-import { db, logEvent } from '../db/database.js';
+import { db, logEvent, setState } from '../db/database.js';
 import { ensureSampleBookings } from '../db/seed.js';
 import { magmaClient } from './magmaClient.js';
+import { SNAPSHOT_AT, SNAPSHOT_POSTS, SNAPSHOT_VARS } from './magmaSnapshot.js';
 import { triggerRecallForRoute } from './recallService.js';
 
 const HERO_VOLCANOES = ['MAR', 'RIN', 'SMR', 'IJE'];
@@ -15,7 +16,7 @@ const LEVEL_LABELS: Record<number, string> = {
   4: 'Level IV (Awas)',
 };
 
-export async function runLayer1ChecksForVersion(versionId: string, volcanoCode: string, volcanoName: string) {
+export async function runLayer1ChecksForVersion(versionId: string, volcanoCode: string, volcanoName: string, fromArchive = false) {
   const routes = db
     .prepare('SELECT id FROM routes WHERE volcano_code = ? AND is_archive_only = 0')
     .all(volcanoCode) as Array<{ id: string }>;
@@ -34,7 +35,11 @@ export async function runLayer1ChecksForVersion(versionId: string, volcanoCode: 
       let advisory: string | null = null;
       let landslide: string | null = null;
 
+      const archived = fromArchive ? SNAPSHOT_POSTS[p.id] : undefined;
+      if (archived) ({ krb, krbVolcano, advisory, landslide } = archived);
+
       try {
+        if (fromArchive) throw new Error('ARCHIVE_ONLY');
         const res = await magmaClient.getMyLocation(p.lat, p.lon);
         const d = res?.data;
         if (d) {
@@ -100,8 +105,26 @@ function hasUncheckedPost(versionId: string): boolean {
 }
 
 export async function pollVarOnce() {
-  const vars = await magmaClient.getAllLatestVar();
-  const now = new Date().toISOString();
+  let vars: any[];
+  let fromArchive = false;
+  try {
+    vars = await magmaClient.getAllLatestVar();
+    setState('data_mode', 'live');
+  } catch (err) {
+    if (!config.ARCHIVE_FALLBACK) throw err;
+    const { last } = db.prepare('SELECT MAX(last_var_at) as last FROM volcanoes').get() as { last: string | null };
+    // Data fetched moments ago is still current: one failed call does not make it an archive
+    if (last && (Date.now() - Date.parse(last)) / 1000 <= config.STALE_AFTER_S) throw err;
+    setState('data_mode', 'archive');
+    if (last) {
+      ensureSampleBookings();
+      return;
+    }
+    vars = SNAPSHOT_VARS;
+    fromArchive = true;
+  }
+  // An archive keeps the time it was really taken, never "now"
+  const now = fromArchive ? SNAPSHOT_AT : new Date().toISOString();
 
   for (const item of vars) {
     const ga = item?.gunung_api;
@@ -137,7 +160,7 @@ export async function pollVarOnce() {
 
     // Compare with the CURRENT version only, so a recommendation that reverts is still a change
     if (prev && computeVersionHash(code, prev.level, prev.rec_text) === contentHash) {
-      if (hasUncheckedPost(prev.id)) await runLayer1ChecksForVersion(prev.id, code, volcanoName);
+      if (hasUncheckedPost(prev.id)) await runLayer1ChecksForVersion(prev.id, code, volcanoName, fromArchive);
       continue;
     }
 
@@ -145,7 +168,7 @@ export async function pollVarOnce() {
     const versionId = `ver-${code.toLowerCase()}-${crypto.randomBytes(4).toString('hex')}`;
     db.prepare(
       `INSERT INTO rec_versions (id, volcano_code, version_hash, level, level_label, rec_text, rec_text_norm, notice_number, issued_at, source, is_archive, prev_version_id, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'var', 0, ?, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
     ).run(
       versionId,
       code,
@@ -156,13 +179,14 @@ export async function pollVarOnce() {
       normaliseRecText(recText),
       String(lt.noticenumber ?? '-'),
       String(lt.tanggal ?? now),
+      fromArchive ? 'arsip' : 'var',
       prev?.id ?? null,
       now
     );
 
     logEvent('EVT-01', 'rec_version_created', { volcano_code: code, version_id: versionId, notice_number: lt.noticenumber });
 
-    await runLayer1ChecksForVersion(versionId, code, volcanoName);
+    await runLayer1ChecksForVersion(versionId, code, volcanoName, fromArchive);
 
     if (prev) {
       for (const rt of routes) {

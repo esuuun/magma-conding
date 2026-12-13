@@ -7,7 +7,7 @@ import {
   resolveCekIzinStatus,
 } from '@garis/core';
 import { config } from '../config.js';
-import { db, logEvent } from '../db/database.js';
+import { db, getState, logEvent } from '../db/database.js';
 import { PartnerRequest, partnerRateLimiter, requirePartnerApiKey } from '../middleware/partnerAuth.js';
 import { BookingError, createBooking } from '../services/bookingService.js';
 import { currentAck, currentLimit, currentVersion } from '../services/permitService.js';
@@ -51,8 +51,11 @@ export function buildCekIzinPayload(routeId: string, bookingId?: string) {
   const permitPostId = ack?.decision === 'close' ? null : ack?.permit_post_id ?? limitRow?.limit_post_id ?? null;
   const permitPost = posts.find((p) => p.id === permitPostId) ?? null;
 
+  // A labelled archive keeps the demo usable; freshness still reports it as stale
+  const isArchive = Boolean(ver) && getState('data_mode') === 'archive';
+
   const { status, status_label } = resolveCekIzinStatus({
-    isStale,
+    isStale: isStale && !isArchive,
     latestPermitStatus: latestPermit?.status ?? null,
     hasAckForCurrentVersion: Boolean(ack),
     latestAckDecision: ack?.decision ?? null,

@@ -36,6 +36,8 @@ const envSchema = z.object({
   POLL_VISUAL_S: z.coerce.number().int().min(3).default(600),
   STALE_AFTER_S: z.coerce.number().int().positive().default(600),
   WMS_OVERLAY: flag('false'),
+  // Show a clearly labelled archive when MAGMA cannot be reached (committee advice, 13 Dec 2026)
+  ARCHIVE_FALLBACK: flag(isVercel ? 'true' : 'false'),
   EMBED_WORKER: flag(isVercel ? 'false' : 'true'),
   // Demo accounts. No plaintext credential lives in the repository.
   DEMO_MANAGER_PASSWORD: z.string().min(6).optional(),

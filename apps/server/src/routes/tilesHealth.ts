@@ -29,6 +29,8 @@ tilesHealthRouter.get('/health', (_req, res) => {
       daily_budget: 5000,
     },
     has_magma_data: versions > 0,
+    data_mode: getState('data_mode') === 'archive' ? 'archive' : 'live',
+    data_at: (db.prepare('SELECT MAX(last_var_at) as at FROM volcanoes').get() as { at: string | null }).at,
     last_upstream_error: lastError ?? null,
     replay_active: getState('replay_active') === 'true',
     wms_overlay_enabled: config.WMS_OVERLAY,
