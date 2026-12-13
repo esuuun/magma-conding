@@ -4,6 +4,7 @@ import { AuditPage } from './pages/AuditPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { HistoryPage } from './pages/HistoryPage';
 import { LoginPage } from './pages/LoginPage';
+import { MyOrdersPage } from './pages/MyOrdersPage';
 import { ManifestPage } from './pages/ManifestPage';
 import { PosterPage } from './pages/PosterPage';
 import { PublicStatusPage } from './pages/PublicStatusPage';
@@ -27,6 +28,8 @@ function AnimatedRoutes() {
         <Route path="/konsol/audit" element={<AuditPage />} />
         <Route path="/konsol/replay" element={<ReplayPage />} />
         <Route path="/contoh-booking" element={<SampleBookingPage />} />
+        <Route path="/pesan" element={<SampleBookingPage />} />
+        <Route path="/pesanan" element={<MyOrdersPage />} />
         <Route path="/widget/:route" element={<WidgetFramePage />} />
         <Route path="/tiket/:kode" element={<TicketPage />} />
         <Route path="/poster/:route" element={<PosterPage />} />

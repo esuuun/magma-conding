@@ -224,6 +224,14 @@ db.exec(`
     hash TEXT NOT NULL
   );
 
+  -- What the sample booking platform keeps for its own hikers: the reread link it was sent.
+  -- Only sample bookings (platform "contoh-booking") are stored; partners keep their own links.
+  CREATE TABLE IF NOT EXISTS sample_reread_links (
+    booking_id TEXT NOT NULL,
+    raw_token TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS reread_responses (
     id TEXT PRIMARY KEY,
     booking_id TEXT NOT NULL,

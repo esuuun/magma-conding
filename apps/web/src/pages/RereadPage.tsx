@@ -70,7 +70,7 @@ export function RereadPage() {
     <PageTransition>
       <div className="page-narrow">
         <header className="mobile-header">
-          <Link to="/contoh-booking" className="icon-circle" aria-label="Kembali"><ArrowLeft size={18} /></Link>
+          <Link to="/pesanan" className="icon-circle" aria-label="Kembali"><ArrowLeft size={18} /></Link>
           <span className="t-label">Pemberitahuan</span>
           <span style={{ width: 40 }} />
         </header>

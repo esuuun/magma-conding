@@ -79,3 +79,91 @@ export function headline(data: any): { label: string; value: string } {
       return { label: 'Status jalur', value: data?.status_label ?? '-' };
   }
 }
+
+/** "2026-12-20" → "Sab, 20 Des" (the date is a calendar day, no timezone shift). */
+export function formatShortDate(ymd?: string | null): string {
+  if (!ymd) return '-';
+  const [y, m, d] = ymd.split('-').map(Number);
+  const date = new Date(Date.UTC(y!, (m ?? 1) - 1, d ?? 1));
+  const day = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'][date.getUTCDay()];
+  const month = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'][date.getUTCMonth()];
+  return `${day}, ${d} ${month}`;
+}
+
+/** "2026-12-20" → "Sabtu, 20 Desember". */
+export function formatLongDate(ymd?: string | null): string {
+  if (!ymd) return '-';
+  const [y, m, d] = ymd.split('-').map(Number);
+  const date = new Date(Date.UTC(y!, (m ?? 1) - 1, d ?? 1));
+  const day = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'][date.getUTCDay()];
+  const month = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'][date.getUTCMonth()];
+  return `${day}, ${d} ${month}`;
+}
+
+/** "09.55" in WIB, for short status notes. */
+export function formatClockWib(iso?: string | null): string {
+  if (!iso) return '-';
+  return new Date(iso).toLocaleTimeString('id-ID', { timeZone: 'Asia/Jakarta', hour: '2-digit', minute: '2-digit' }).replace(':', '.');
+}
+
+/** Tickets bought on this device. No account: the ticket code itself is the key, like a paper ticket. */
+const MY_TICKETS_KEY = 'garis_my_tickets';
+
+export function myTicketCodes(): string[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(MY_TICKETS_KEY) ?? '[]');
+    return Array.isArray(list) ? list.filter((c) => typeof c === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function rememberTicket(code: string) {
+  const list = [code, ...myTicketCodes().filter((c) => c !== code)].slice(0, 20);
+  localStorage.setItem(MY_TICKETS_KEY, JSON.stringify(list));
+}
+
+/** Remembers the last answer of an API call, so a screen can show "status terakhir" when offline. */
+export function rememberJson(key: string, data: unknown) {
+  try {
+    localStorage.setItem(`garis_cache:${key}`, JSON.stringify({ at: new Date().toISOString(), data }));
+  } catch {
+    /* storage full: the network copy still works */
+  }
+}
+
+export function recallJson<T = any>(key: string): { at: string; data: T } | null {
+  try {
+    return JSON.parse(localStorage.getItem(`garis_cache:${key}`) ?? 'null');
+  } catch {
+    return null;
+  }
+}
+
+export function useOnline(): boolean {
+  const [online, setOnline] = useState(typeof navigator === 'undefined' ? true : navigator.onLine);
+  useEffect(() => {
+    const on = () => setOnline(true);
+    const off = () => setOnline(false);
+    window.addEventListener('online', on);
+    window.addEventListener('offline', off);
+    return () => {
+      window.removeEventListener('online', on);
+      window.removeEventListener('offline', off);
+    };
+  }, []);
+  return online;
+}
+
+/** "Level II (Waspada)" → "Level II", the short form used on hiker cards. */
+export function shortLevel(label?: string | null): string {
+  return label ? label.split(' (')[0]!.split(' · ')[0]! : '-';
+}
+
+/** "13 Des, 07.00" in WIB. */
+export function formatDayTimeWib(iso?: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  const day = d.toLocaleDateString('id-ID', { timeZone: 'Asia/Jakarta', day: 'numeric', month: 'short' }).replace('.', '');
+  return `${day}, ${formatClockWib(iso)}`;
+}

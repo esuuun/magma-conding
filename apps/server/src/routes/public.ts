@@ -36,6 +36,13 @@ publicRouter.get('/tiket/:code', (req, res) => {
     )
     .get(booking.route_id, permit.version_id) as Record<string, any> | undefined;
 
+  const rereadLink =
+    booking.is_sample && permit.status === 'recall_required'
+      ? (db
+          .prepare('SELECT raw_token FROM sample_reread_links WHERE booking_id = ? ORDER BY rowid DESC LIMIT 1')
+          .get(booking.id) as { raw_token: string } | undefined)
+      : undefined;
+
   logEvent('EVT-09', 'ticket_page_viewed', { route_id: booking.route_id, source: 'qr' });
 
   // Zero personal data returned (UU No. 27/2022)
@@ -50,6 +57,9 @@ publicRouter.get('/tiket/:code', (req, res) => {
     party_size: booking.party_size,
     is_sample: Boolean(booking.is_sample),
     is_past: booking.climb_date < todayWib(),
+    is_future: booking.climb_date > todayWib(),
+    status_since: permit.issued_at,
+    reread_path: rereadLink ? `/baca-ulang/${rereadLink.raw_token}` : null,
     permit_post_name: getPost(permit.permit_post_id)?.name ?? null,
     status: permit.status,
     status_label: COPY.ticketStatusLabels[permit.status as keyof typeof COPY.ticketStatusLabels] ?? permit.status,

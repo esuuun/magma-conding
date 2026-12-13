@@ -281,6 +281,27 @@ h1, h2, h3, h4, p {
 .menu-item { display: block; width: 100%; padding: 10px 12px; border: 0; border-radius: 10px; background: none; text-align: left; text-decoration: none; color: var(--gelap); font-size: 14px; font-weight: 500; cursor: pointer; }
 .menu-item.danger { background: var(--oranye-pucat); color: var(--peringatan); font-weight: 600; }
 
+/* Hiker app (Figma page 02 · Pendaki) */
+.hiker-app { max-width: 440px; margin: 0 auto; min-height: 100vh; display: flex; flex-direction: column; background: var(--kanvas); }
+.hiker-header { position: sticky; top: 0; z-index: 20; display: grid; grid-template-columns: 40px minmax(0, 1fr) 40px; align-items: center; height: 60px; padding: 0 16px; background: var(--kanvas); }
+.hiker-title { text-align: center; font-size: 15px; font-weight: 600; }
+.hiker-icon { width: 36px; height: 36px; background: var(--permukaan); }
+.hiker-main { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 12px; padding: 4px 16px 24px; }
+.hiker-bottom { position: sticky; bottom: 0; z-index: 20; background: var(--permukaan); border-radius: 22px 22px 0 0; box-shadow: 0 -8px 24px rgba(17, 28, 36, 0.06); }
+.hiker-footer { padding: 14px 16px 10px; display: grid; gap: 10px; }
+.hiker-nav { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--line); }
+.hiker-footer + .hiker-nav { border-top: 1px solid var(--line); }
+.hiker-nav-item { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 0 10px; font-size: 12px; font-weight: 600; color: var(--muted); text-decoration: none; }
+.hiker-nav-item.active { color: var(--tombol); }
+.ticket-tear { position: relative; height: 0; border-top: 2px dashed var(--line); margin: 0 18px; }
+.ticket-tear::before, .ticket-tear::after { content: ''; position: absolute; top: -11px; width: 20px; height: 20px; border-radius: 9999px; background: var(--kanvas); }
+.ticket-tear::before { left: -29px; }
+.ticket-tear::after { right: -29px; }
+.order-card { display: grid; gap: 6px; border-radius: 20px; padding: 16px; text-decoration: none; color: inherit; }
+@media print {
+  .hiker-header, .hiker-bottom { display: none !important; }
+}
+
 @media (max-width: 1180px) {
   .detail-layout { grid-template-columns: minmax(0, 1fr); }
 }

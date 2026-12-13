@@ -137,6 +137,10 @@ export async function triggerRecallForRoute(params: RecallParams) {
 
     const raw = insertRereadRequest(b.id, recallId, b.climb_date);
     rereadTokens.push({ booking_id: b.id, external_id: b.external_id, raw_token: raw });
+    // The sample platform is GARIS's own demo app, so it keeps the link like a partner would
+    if (b.is_sample) {
+      db.prepare('INSERT INTO sample_reread_links (booking_id, raw_token, created_at) VALUES (?, ?, ?)').run(b.id, raw, now);
+    }
 
     const plat = db.prepare('SELECT * FROM platforms WHERE id = ?').get(b.platform_id) as Record<string, any> | undefined;
     if (plat) {
