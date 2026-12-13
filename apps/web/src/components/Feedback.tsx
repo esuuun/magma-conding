@@ -7,11 +7,14 @@ export function Banner({
   title,
   subtitle,
   action,
+  icon,
 }: {
   tone: 'peach' | 'dark' | 'blue';
   title: string;
   subtitle?: string;
   action?: ReactNode;
+  /** Overrides the tone's default icon. */
+  icon?: ReactNode;
 }) {
   const styles = {
     peach: { bg: 'var(--oranye-pucat)', fg: 'var(--gelap)', iconBg: 'var(--oranye-utama)', iconFg: '#fff' },
@@ -49,7 +52,7 @@ export function Banner({
             flexShrink: 0,
           }}
         >
-          {tone === 'peach' ? <Lock size={16} /> : <RefreshCw size={16} />}
+          {icon ?? (tone === 'peach' ? <Lock size={16} /> : <RefreshCw size={16} />)}
         </div>
         <div>
           <div style={{ fontWeight: 600, fontSize: 14 }}>{title}</div>

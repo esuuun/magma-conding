@@ -138,6 +138,13 @@ describe('manager decision and recall', () => {
     expect(status.permit_until_post.name).toBe('Cadas');
   });
 
+  it('moves status_changed_at only when the permit changes (EC-40)', async () => {
+    const before = (await marStatus()).status_changed_at;
+    expect(before).toBeTruthy();
+    expect((await sign(rina, { decision: 'keep' })).status).toBe(201);
+    expect((await marStatus()).status_changed_at).toBe(before);
+  });
+
   it('rejects a "stricter" or "override" post on the wrong side of the limit', async () => {
     expect((await sign(rina, { decision: 'earlier', permit_post_id: 'mar-p5' })).status).toBe(400);
     expect((await sign(rina, { decision: 'earlier', permit_post_id: 'smr-p1' })).status).toBe(400);
@@ -157,7 +164,10 @@ describe('manager decision and recall', () => {
     const path = new URL(fake.webhooks[0].reread_url).pathname.replace('/baca-ulang/', '/api/reread/');
     const view = (await call(path)).body;
     expect(view.old_limit_post_name).toBe('Cadas');
+    expect(view.old_limit_post.id).toBe('mar-p3');
     expect(view.new_limit_post.name).toBe('Pesanggrahan');
+    expect(view.posts.map((p: any) => p.id)).toEqual(['mar-p1', 'mar-p2', 'mar-p3', 'mar-p4', 'mar-p5']);
+    expect(view.changes_since_accepted).toBe(1);
     expect((await call(path, { method: 'POST', json: { response: 'accept' } })).status).toBe(200);
     expect((await call(path, { method: 'POST', json: { response: 'accept' } })).status).toBe(409);
     expect((await call(path)).body.responded).toBe(true);

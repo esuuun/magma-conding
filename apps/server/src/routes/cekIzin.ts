@@ -103,11 +103,32 @@ export function buildCekIzinPayload(routeId: string, bookingId?: string) {
           }
         : null,
     ticket_url: latestPermit?.ticket_code ? `${config.PUBLIC_BASE_URL}/tiket/${latestPermit.ticket_code}` : null,
+    status_changed_at: ver ? statusChangedAt(routeId, ver) : null,
     freshness: {
       state: isStale ? 'stale' : 'fresh',
       last_fetch_at: lastFetchAt,
     },
   };
+}
+
+/**
+ * When the hiker-facing status last changed (EC-40): the newest recommendation version, or a
+ * manager decision that changed the permit. Re-signing the same decision is not a change.
+ */
+export function statusChangedAt(routeId: string, ver: Record<string, any>): string {
+  const acks = db
+    .prepare(
+      'SELECT decision, permit_post_id, signed_at FROM manager_acks WHERE route_id = ? AND version_id = ? AND is_archive = 0 ORDER BY rowid ASC'
+    )
+    .all(routeId, ver.id) as Array<{ decision: string; permit_post_id: string | null; signed_at: string }>;
+  let changedAt: string = ver.created_at;
+  let prev: string | null = null;
+  for (const a of acks) {
+    const state = `${a.decision === 'close' ? 'close' : 'open'}:${a.decision === 'close' ? '' : a.permit_post_id ?? ''}`;
+    if (state !== prev) changedAt = a.signed_at;
+    prev = state;
+  }
+  return changedAt;
 }
 
 export function sendBookingError(res: Response, err: unknown) {

@@ -1,13 +1,16 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ChevronRight, History } from 'lucide-react';
+import { ChevronRight, History, RefreshCw } from 'lucide-react';
 import { COPY, formatWib } from '@garis/core';
 import { CctvCard } from '../components/CctvCard';
 import { Banner } from '../components/Feedback';
 import { GarisLogo } from '../components/GarisLogo';
 import { PageTransition } from '../components/MotionPrimitives';
 import { SourceLine } from '../components/SourceLine';
-import { fetchJson, headline } from '../lib';
+import { fetchJson, formatClockWib, headline } from '../lib';
+
+const formatDayWib = (iso: string | null) =>
+  iso ? new Date(iso).toLocaleDateString('id-ID', { timeZone: 'Asia/Jakarta' }) : '';
 
 export function PublicStatusPage() {
   const { route = 'mar-koto-baru' } = useParams();
@@ -32,6 +35,14 @@ export function PublicStatusPage() {
 
   const head = headline(data);
 
+  // Opened from a poster QR (?dicetak=...): say when the status changed after printing (EC-40)
+  const printedAt = new URLSearchParams(location.search).get('dicetak');
+  const printedMs = printedAt ? Date.parse(printedAt) : Number.NaN;
+  const changedAt: string | null = data.status_changed_at ?? null;
+  const changedSincePrint = !Number.isNaN(printedMs) && changedAt !== null && Date.parse(changedAt) > printedMs;
+  const sameDay = changedSincePrint && formatDayWib(changedAt) === formatDayWib(printedAt);
+  const fmt = (iso: string) => (sameDay ? formatClockWib(iso) : formatWib(iso));
+
   return (
     <PageTransition>
       <div className="page-narrow">
@@ -41,6 +52,15 @@ export function PublicStatusPage() {
             <History size={17} />
           </Link>
         </div>
+
+        {changedSincePrint && (
+          <Banner
+            tone="peach"
+            title={`Status berubah pukul ${fmt(changedAt!)}`}
+            subtitle={`Poster dicetak ${fmt(printedAt!)}. Yang tampil di bawah status terbaru.`}
+            icon={<RefreshCw size={16} />}
+          />
+        )}
 
         {offline && data.freshness.last_fetch_at && (
           <Banner tone="blue" title="Kamu sedang offline" subtitle={`Ini status terakhir, ${formatWib(data.freshness.last_fetch_at)}`} />
