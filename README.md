@@ -28,7 +28,27 @@ Semua panggilan lewat backend (`apps/server`), dengan cache SQLite.
 | `GET /api/public/geohazard/my-location` | Zona bahaya di titik pos (tanpa token) |
 | `GET /api/public/geohazard/map-layer/wms` | Lapisan peta (opsional, `WMS_OVERLAY=true`) |
 
-## 4. Menjalankan
+## 4. Cara mencoba
+
+Versi daring: https://magma-conding.vercel.app
+
+| Peran | Halaman | Untuk apa |
+|---|---|---|
+| Pengelola | `/konsol/masuk`, `/konsol` | Masuk, tanda tangani Bukti Baca, atur batas izin |
+| Pendaki | `/pesan`, `/pesanan`, `/tiket/:kode` | Pesan pendakian, lihat pesanan, buka e-tiket |
+| Publik | `/status/mar-koto-baru`, `/poster/mar-koto-baru`, `/riwayat/MAR` | Status jalur, poster basecamp, riwayat rekomendasi |
+
+Akun pengelola contoh: `rina.lestari@bksda.example`. Kata sandinya tidak ditulis di repo ini. Lihat dokumen pengumpulan atau tanyakan ke tim.
+
+Skenario baca ulang:
+
+1. Masuk ke `/konsol` sebagai pengelola. Buka jalur Koto Baru, lalu tanda tangani Bukti Baca.
+2. Di tab lain, buka `/pesan` dan pesan pendakian di Koto Baru untuk hari ini atau besok.
+3. Kembali ke konsol. Pilih Ganti keputusan, lalu Batasi lebih awal ke pos sebelum batas tadi. Isi alasan, lalu tanda tangani.
+4. Buka `/pesanan`. Pesanan tadi pindah ke atas dengan status Perlu baca ulang, dan e-tiketnya belum berlaku.
+5. Pilih Baca perubahan. Pendaki bisa menerima batas baru atau mengajukan pembatalan.
+
+## 5. Menjalankan di local
 
 Butuh Node.js 24.
 
@@ -40,9 +60,9 @@ npm start              # http://localhost:3001
 npm test
 ```
 
-Akun pengelola contoh: `rina.lestari@bksda.example`. Kata sandinya diatur lewat `DEMO_MANAGER_PASSWORD`.
+Di local, kata sandi akun pengelola contoh diatur lewat `DEMO_MANAGER_PASSWORD`.
 
-## 5. Deploy di Vercel
+## 6. Deploy di Vercel
 
 Instance serverless tidak mengingat login terakhir, jadi login MAGMA dimatikan di sana.
 
@@ -54,13 +74,13 @@ Tanpa token, aplikasi menampilkan "Belum ada data MAGMA", bukan data contoh.
 
 Keterbatasan: basis data di Vercel ada di `/tmp`, jadi pemesanan dan tanda tangan bisa hilang saat instance berganti. Untuk data yang menetap, pakai `Dockerfile` (atau `render.yaml`).
 
-## 6. Penggunaan asisten AI (§9)
+## 7. Penggunaan asisten AI (§9)
 
 | Asisten | Untuk apa |
 |---|---|
 | Claude (Anthropic) | Audit kode, perbaikan bug dan keamanan, tes, dokumentasi |
 
-## 7. Komponen dan keamanan
+## 8. Komponen dan keamanan
 
 - [Daftar komponen dan lisensi](docs/LICENSES_AND_COMPONENTS.md)
 - [Catatan keamanan](docs/SECURITY_AUDIT.md) dan [hasil pemindaian dependensi](docs/dependency-audit.txt)
