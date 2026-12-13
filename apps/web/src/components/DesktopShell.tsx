@@ -1,27 +1,51 @@
-import { ReactNode, useState } from 'react';
+import { ReactNode, useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'motion/react';
-import { FileText, Home, Route as RouteIcon, Settings, Users } from 'lucide-react';
+import { FileText, Home, Menu, Route as RouteIcon, Settings, Users } from 'lucide-react';
+import { initials, Manager } from '../lib';
 import { GarisLogo } from './GarisLogo';
 import { SPRING_SNAPPY } from './MotionPrimitives';
 
-export function DesktopShell({ children }: { children: ReactNode }) {
+const NAV_ITEMS = [
+  { to: '/konsol', icon: Home, label: 'Beranda' },
+  { to: '/konsol/jalur/mar-koto-baru', icon: RouteIcon, label: 'Bukti Baca' },
+  { to: '/konsol/manifest', icon: Users, label: 'Manifest SAR' },
+  { to: '/konsol/audit', icon: FileText, label: 'Catatan Audit' },
+];
+
+const MENU_LINKS = [
+  { to: '/konsol/replay', label: 'Replay Marapi Jan 2024' },
+  { to: '/contoh-booking', label: 'Contoh Booking' },
+  { to: '/status/mar-koto-baru', label: 'Status Publik' },
+  { to: '/riwayat/MAR', label: 'Riwayat Rekomendasi' },
+];
+
+function isActive(pathname: string, to: string) {
+  if (to === '/konsol') return pathname === to;
+  return pathname.startsWith(to.split('/').slice(0, 3).join('/'));
+}
+
+export function DesktopShell({ children, manager }: { children: ReactNode; manager?: Manager | null }) {
   const { pathname } = useLocation();
   const nav = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
 
-  const navItems = [
-    { to: '/konsol', icon: Home, label: 'Beranda' },
-    { to: '/konsol/jalur/mar-koto-baru', icon: RouteIcon, label: 'Bukti Baca' },
-    { to: '/konsol/manifest', icon: Users, label: 'Manifest SAR' },
-    { to: '/konsol/audit', icon: FileText, label: 'Catatan Audit' },
-  ];
+  useEffect(() => setMenuOpen(false), [pathname]);
 
   async function handleLogout() {
-    await fetch('/api/manager/logout', { method: 'POST', credentials: 'include' });
+    await fetch('/api/manager/logout', { method: 'POST', credentials: 'include' }).catch(() => {});
     localStorage.removeItem('garis_csrf');
     nav('/konsol/masuk');
   }
+
+  const menu = (
+    <>
+      {MENU_LINKS.map((link) => (
+        <Link key={link.to} to={link.to} className="menu-item">{link.label}</Link>
+      ))}
+      <button type="button" className="menu-item danger" onClick={handleLogout}>Keluar</button>
+    </>
+  );
 
   return (
     <div className="desktop-shell">
@@ -31,23 +55,16 @@ export function DesktopShell({ children }: { children: ReactNode }) {
         </Link>
 
         <nav className="rail-nav">
-          {navItems.map((item) => {
+          {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
-            const active =
-              pathname === item.to ||
-              (item.to !== '/konsol' && pathname.startsWith(item.to.split('/').slice(0, 3).join('/')));
+            const active = isActive(pathname, item.to);
             return (
-              <Link key={item.to} to={item.to} title={item.label} className="rail-btn">
+              <Link key={item.to} to={item.to} title={item.label} aria-label={item.label} className="rail-btn">
                 {active && (
                   <motion.span
                     layoutId="rail-active-indicator"
                     transition={SPRING_SNAPPY}
-                    style={{
-                      position: 'absolute',
-                      inset: 0,
-                      borderRadius: 9999,
-                      background: '#FFFFFF',
-                    }}
+                    style={{ position: 'absolute', inset: 0, borderRadius: 9999, background: '#FFFFFF' }}
                   />
                 )}
                 <span style={{ position: 'relative', zIndex: 1, color: active ? 'var(--oranye-utama)' : '#FFFFFF', display: 'flex' }}>
@@ -59,12 +76,7 @@ export function DesktopShell({ children }: { children: ReactNode }) {
         </nav>
 
         <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'center', position: 'relative' }}>
-          <button
-            type="button"
-            className="rail-btn"
-            aria-label="Menu & Replay"
-            onClick={() => setMenuOpen((o) => !o)}
-          >
+          <button type="button" className="rail-btn" aria-label="Menu" aria-expanded={menuOpen} onClick={() => setMenuOpen((o) => !o)}>
             <Settings size={18} />
           </button>
 
@@ -75,73 +87,50 @@ export function DesktopShell({ children }: { children: ReactNode }) {
                 animate={{ opacity: 1, x: 0, scale: 1 }}
                 exit={{ opacity: 0, x: -8, scale: 0.95 }}
                 transition={SPRING_SNAPPY}
-                style={{
-                  position: 'absolute',
-                  left: 64,
-                  bottom: 0,
-                  background: 'var(--permukaan)',
-                  borderRadius: 18,
-                  padding: 10,
-                  width: 210,
-                  boxShadow: '0 14px 36px rgba(17, 28, 36, 0.16)',
-                  display: 'grid',
-                  gap: 4,
-                  zIndex: 50,
-                }}
+                style={{ position: 'absolute', left: 64, bottom: 0, background: 'var(--permukaan)', borderRadius: 18, padding: 10, width: 230, boxShadow: '0 14px 36px rgba(17, 28, 36, 0.16)', display: 'grid', gap: 4, zIndex: 50 }}
               >
-                <Link to="/konsol/replay" onClick={() => setMenuOpen(false)} style={{ padding: '8px 12px', borderRadius: 10, textDecoration: 'none', color: 'var(--gelap)', fontSize: 13.5, fontWeight: 500 }}>Replay Marapi Jan 2024</Link>
-                <Link to="/contoh-booking" onClick={() => setMenuOpen(false)} style={{ padding: '8px 12px', borderRadius: 10, textDecoration: 'none', color: 'var(--gelap)', fontSize: 13.5, fontWeight: 500 }}>Contoh Booking</Link>
-                <Link to="/status/mar-koto-baru" onClick={() => setMenuOpen(false)} style={{ padding: '8px 12px', borderRadius: 10, textDecoration: 'none', color: 'var(--gelap)', fontSize: 13.5, fontWeight: 500 }}>Status Publik</Link>
-                <Link to="/riwayat/MAR" onClick={() => setMenuOpen(false)} style={{ padding: '8px 12px', borderRadius: 10, textDecoration: 'none', color: 'var(--gelap)', fontSize: 13.5, fontWeight: 500 }}>Riwayat Rekomendasi</Link>
-                <button type="button" onClick={handleLogout} style={{ padding: '8px 12px', borderRadius: 10, border: 0, background: 'var(--oranye-pucat)', color: 'var(--peringatan)', textAlign: 'left', cursor: 'pointer', fontSize: 13.5, fontWeight: 600 }}>Keluar</button>
+                {menu}
               </motion.div>
             )}
           </AnimatePresence>
 
           <div
-            style={{
-              width: 40,
-              height: 40,
-              borderRadius: 9999,
-              background: '#fff',
-              color: 'var(--gelap)',
-              fontWeight: 700,
-              fontSize: 13,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
+            title={manager?.name}
+            style={{ width: 40, height: 40, borderRadius: 9999, background: '#fff', color: 'var(--gelap)', fontWeight: 700, fontSize: 13, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
           >
-            RL
+            {initials(manager?.name)}
           </div>
         </div>
       </aside>
 
       <main style={{ padding: '20px 24px 48px', minWidth: 0 }}>{children}</main>
 
+      {menuOpen && <div className="more-sheet no-print">{menu}</div>}
+
       <nav className="mobile-bottom-nav no-print">
-        {navItems.map((item) => {
+        {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
-          const active = pathname === item.to;
+          const active = isActive(pathname, item.to);
           return (
             <Link
               key={item.to}
               to={item.to}
-              style={{
-                width: 40,
-                height: 40,
-                borderRadius: 9999,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                background: active ? '#fff' : 'transparent',
-                color: active ? 'var(--oranye-utama)' : '#fff',
-              }}
+              aria-label={item.label}
+              style={{ width: 44, height: 44, borderRadius: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', background: active ? '#fff' : 'transparent', color: active ? 'var(--oranye-utama)' : '#fff' }}
             >
               <Icon size={18} />
             </Link>
           );
         })}
+        <button
+          type="button"
+          aria-label="Menu lainnya"
+          aria-expanded={menuOpen}
+          onClick={() => setMenuOpen((o) => !o)}
+          style={{ width: 44, height: 44, borderRadius: 9999, border: 0, background: menuOpen ? 'rgba(17,28,36,0.22)' : 'transparent', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+        >
+          <Menu size={18} />
+        </button>
       </nav>
     </div>
   );

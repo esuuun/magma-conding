@@ -1,38 +1,37 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { RotateCcw } from 'lucide-react';
 import { COPY } from '@garis/core';
 import { DesktopShell } from '../components/DesktopShell';
 import { Banner } from '../components/Feedback';
 import { PageTransition } from '../components/MotionPrimitives';
+import { fetchJson, useManager } from '../lib';
 
 export function ReplayPage() {
-  const nav = useNavigate();
   const [res, setRes] = useState<any | null>(null);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const manager = useManager();
 
   async function triggerReplay() {
     setLoading(true);
-    const csrf = localStorage.getItem('garis_csrf') ?? '';
-    const r = await fetch('/api/manager/replay', {
-      method: 'POST',
-      headers: { 'X-CSRF-Token': csrf },
-      credentials: 'include',
-    });
-    if (r.status === 401) {
-      nav('/konsol/masuk');
-      return;
+    setError(null);
+    try {
+      const csrf = localStorage.getItem('garis_csrf') ?? '';
+      setRes(await fetchJson('/api/manager/replay', { method: 'POST', headers: { 'X-CSRF-Token': csrf } }));
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setLoading(false);
     }
-    setRes(await r.json());
-    setLoading(false);
   }
 
   return (
-    <DesktopShell>
+    <DesktopShell manager={manager}>
       <PageTransition>
         <h1 className="t-h1" style={{ marginBottom: 6 }}>Replay Arsip Marapi Jan 2024</h1>
         <p className="t-body" style={{ color: 'var(--muted)', marginBottom: 18 }}>
-          Memutar ulang perubahan rekomendasi resmi Marapi dari 3 km menjadi 4,5 km (Januari 2024) terhadap pemesanan contoh.
+          Simulasi perubahan radius Marapi dari 3 km menjadi 4,5 km (Januari 2024) terhadap pemesanan contoh. Teks arsip di sini ringkasan, bukan kutipan laporan MAGMA.
         </p>
 
         {res && <Banner tone="dark" title="ARSIP" subtitle={COPY.archiveBanner('9 Jan 2024')} />}
@@ -42,6 +41,8 @@ export function ReplayPage() {
             <RotateCcw size={16} />
             {loading ? 'Memutar ulang...' : 'Jalankan Replay Marapi (3 km -> 4,5 km)'}
           </button>
+
+          {error && <div role="alert" style={{ marginTop: 14, color: 'var(--peringatan)' }}>{error}</div>}
 
           {res && (
             <div style={{ marginTop: 18, fontSize: 14, display: 'grid', gap: 10 }}>

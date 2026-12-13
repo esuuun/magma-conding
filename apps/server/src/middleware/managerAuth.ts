@@ -50,7 +50,8 @@ export function requireManagerAuth(req: ManagerRequest, res: Response, next: Nex
   }
 
   try {
-    const decoded = jwt.verify(token, config.JWT_SECRET) as ManagerSession;
+    const decoded = jwt.verify(token, config.JWT_SECRET) as ManagerSession & { type?: string };
+    if (decoded.type === 'refresh') throw new Error('refresh token used as access token');
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       const csrfCookie = req.cookies?.garis_csrf;
       const csrfHeader = req.headers['x-csrf-token'];

@@ -161,6 +161,8 @@ export function Snackbar({
     <AnimatePresence>
       {message && (
         <motion.div
+          className="snackbar"
+          role="status"
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: 20 }}

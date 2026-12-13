@@ -1,120 +1,163 @@
 import crypto from 'node:crypto';
-import { buildBomCsv, computeRecordHash, computeVersionHash, GENESIS_HASH, normaliseRecText } from '@garis/core';
+import { buildBomCsv, computeRecordHash, computeVersionHash, GENESIS_HASH, normaliseRecText, todayWib } from '@garis/core';
 import { config } from '../config.js';
-import { decryptSecret, generateRereadToken, generateTicketCode, signWebhook } from '../crypto/tokenVault.js';
-import { db, logEvent } from '../db/database.js';
+import { decryptSecret, generateRereadToken, generateTicketCode } from '../crypto/tokenVault.js';
+import { db, lastHash, logEvent } from '../db/database.js';
+import { effectivePermit, getPost, latestPermitOfBooking } from './permitService.js';
+import { deliverWebhooks, WebhookJob } from './webhookService.js';
 
-export function triggerRecallForRoute(params: {
+export type RecallCause = 'version' | 'tighten' | 'replay';
+
+interface RecallParams {
   routeId: string;
   oldVersionId: string | null;
   newVersionId: string;
-  cause: 'version' | 'tighten' | 'replay';
-  isArchive: boolean;
-}) {
-  const todayWib = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
-  const bookings = db
-    .prepare('SELECT * FROM bookings WHERE route_id = ? AND climb_date >= ? AND is_archive = ?')
-    .all(params.routeId, todayWib, params.isArchive ? 1 : 0) as Array<Record<string, any>>;
+  cause: RecallCause;
+  /** Replay only: the limit of the simulated archive version, never a live one. */
+  simulatedPermitPostId?: string | null;
+}
 
-  const now = new Date().toISOString();
-  const recallId = `rec-${crypto.randomBytes(5).toString('hex')}`;
-  const prevRecall = db.prepare('SELECT hash FROM recalls ORDER BY rowid DESC LIMIT 1').get() as { hash: string } | undefined;
-  const recallPayload = {
-    id: recallId,
+function insertPermit(payload: Record<string, unknown> & { [key: string]: any }) {
+  const prevHash = lastHash('booking_permits');
+  db.prepare(
+    `INSERT INTO booking_permits (id, booking_id, version_id, ack_id, permit_post_id, override, ticket_code, status, is_archive, issued_at, prev_hash, hash)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    payload.id,
+    payload.booking_id,
+    payload.version_id,
+    payload.ack_id,
+    payload.permit_post_id,
+    payload.override,
+    payload.ticket_code,
+    payload.status,
+    payload.is_archive,
+    payload.issued_at,
+    prevHash,
+    computeRecordHash(prevHash, payload)
+  );
+}
+
+export { insertPermit };
+
+function insertRecall(params: RecallParams, flagged: number): string {
+  const id = `rec-${crypto.randomBytes(5).toString('hex')}`;
+  const payload = {
+    id,
     route_id: params.routeId,
     old_version_id: params.oldVersionId,
     new_version_id: params.newVersionId,
     cause: params.cause,
-    bookings_flagged: bookings.length,
-    is_archive: params.isArchive ? 1 : 0,
-    triggered_at: now,
+    bookings_flagged: flagged,
+    is_archive: params.cause === 'replay' ? 1 : 0,
+    triggered_at: new Date().toISOString(),
   };
-  const recallHash = computeRecordHash(prevRecall?.hash ?? GENESIS_HASH, recallPayload);
-
+  const prevHash = lastHash('recalls');
   db.prepare(
     `INSERT INTO recalls (id, route_id, old_version_id, new_version_id, cause, bookings_flagged, is_archive, triggered_at, prev_hash, hash)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
-    recallId,
-    params.routeId,
-    params.oldVersionId,
-    params.newVersionId,
-    params.cause,
-    bookings.length,
-    params.isArchive ? 1 : 0,
-    now,
-    prevRecall?.hash ?? GENESIS_HASH,
-    recallHash
+    id,
+    payload.route_id,
+    payload.old_version_id,
+    payload.new_version_id,
+    payload.cause,
+    payload.bookings_flagged,
+    payload.is_archive,
+    payload.triggered_at,
+    prevHash,
+    computeRecordHash(prevHash, payload)
   );
+  return id;
+}
 
+function insertRereadRequest(bookingId: string, recallId: string, climbDate: string): string {
+  const { raw, hash: tokenHash } = generateRereadToken();
+  const payload = {
+    id: `rr-${crypto.randomBytes(5).toString('hex')}`,
+    booking_id: bookingId,
+    recall_id: recallId,
+    token_hash: tokenHash,
+    expires_at: `${climbDate}T23:59:59+07:00`,
+    response: null,
+    responded_at: null,
+  };
+  const prevHash = lastHash('reread_responses');
+  db.prepare(
+    `INSERT INTO reread_responses (id, booking_id, recall_id, token_hash, expires_at, response, responded_at, prev_hash, hash)
+     VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?)`
+  ).run(payload.id, bookingId, recallId, tokenHash, payload.expires_at, prevHash, computeRecordHash(prevHash, payload));
+  return raw;
+}
+
+/** Bookings that the change actually affects. */
+function affectedBookings(params: RecallParams) {
+  const rows = db
+    .prepare(
+      // A replay is a rehearsal: it must never recall a real booking
+      `SELECT * FROM bookings WHERE route_id = ? AND climb_date >= ? AND is_archive = 0 AND (? = 0 OR is_sample = 1)`
+    )
+    .all(params.routeId, todayWib(), params.cause === 'replay' ? 1 : 0) as Array<Record<string, any>>;
+
+  const now = effectivePermit(params.routeId);
+  return rows.filter((booking) => {
+    const permit = latestPermitOfBooking(booking.id);
+    if (permit?.status === 'cancel_requested') return false;
+    if (params.cause !== 'tighten') return true;
+    const held = getPost(permit?.permit_post_id);
+    return now.closed || !held || !now.post || held.seq > now.post.seq;
+  });
+}
+
+export async function triggerRecallForRoute(params: RecallParams) {
+  const bookings = affectedBookings(params);
+  const recallId = insertRecall(params, bookings.length);
+  const next =
+    params.cause === 'replay'
+      ? { post: getPost(params.simulatedPermitPostId) ?? null, closed: false }
+      : effectivePermit(params.routeId);
   const rereadTokens: Array<{ booking_id: string; external_id: string; raw_token: string }> = [];
+  const jobs: WebhookJob[] = [];
+  const now = new Date().toISOString();
 
   for (const b of bookings) {
-    const prevPerm = db.prepare('SELECT hash FROM booking_permits ORDER BY rowid DESC LIMIT 1').get() as
-      | { hash: string }
-      | undefined;
-    const permId = `perm-${crypto.randomBytes(5).toString('hex')}`;
-    const ticketCode = generateTicketCode();
-    const permPayload = {
-      id: permId,
+    const previous = latestPermitOfBooking(b.id);
+    insertPermit({
+      id: `perm-${crypto.randomBytes(5).toString('hex')}`,
       booking_id: b.id,
       version_id: params.newVersionId,
       ack_id: null,
-      permit_post_id: 'mar-p2',
+      permit_post_id: next.post?.id ?? null,
       override: 0,
-      ticket_code: ticketCode,
+      ticket_code: generateTicketCode(),
       status: 'recall_required',
-      is_archive: params.isArchive ? 1 : 0,
+      is_archive: params.cause === 'replay' ? 1 : 0,
       issued_at: now,
-    };
-    const permHash = computeRecordHash(prevPerm?.hash ?? GENESIS_HASH, permPayload);
+    });
 
-    db.prepare(
-      `INSERT INTO booking_permits (id, booking_id, version_id, ack_id, permit_post_id, override, ticket_code, status, is_archive, issued_at, prev_hash, hash)
-       VALUES (?, ?, ?, NULL, 'mar-p2', 0, ?, 'recall_required', ?, ?, ?, ?)`
-    ).run(permId, b.id, params.newVersionId, ticketCode, params.isArchive ? 1 : 0, now, prevPerm?.hash ?? GENESIS_HASH, permHash);
-
-    const { raw, hash: tokHash } = generateRereadToken();
-    const rrId = `rr-${crypto.randomBytes(5).toString('hex')}`;
-    const prevRr = db.prepare('SELECT hash FROM reread_responses ORDER BY rowid DESC LIMIT 1').get() as
-      | { hash: string }
-      | undefined;
-    const rrPayload = {
-      id: rrId,
-      booking_id: b.id,
-      recall_id: recallId,
-      token_hash: tokHash,
-      expires_at: `${b.climb_date}T23:59:59Z`,
-      response: null,
-      responded_at: null,
-    };
-    const rrHash = computeRecordHash(prevRr?.hash ?? GENESIS_HASH, rrPayload);
-
-    db.prepare(
-      `INSERT INTO reread_responses (id, booking_id, recall_id, token_hash, expires_at, response, responded_at, prev_hash, hash)
-       VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?)`
-    ).run(rrId, b.id, recallId, tokHash, `${b.climb_date}T23:59:59Z`, prevRr?.hash ?? GENESIS_HASH, rrHash);
-
+    const raw = insertRereadRequest(b.id, recallId, b.climb_date);
     rereadTokens.push({ booking_id: b.id, external_id: b.external_id, raw_token: raw });
 
     const plat = db.prepare('SELECT * FROM platforms WHERE id = ?').get(b.platform_id) as Record<string, any> | undefined;
     if (plat) {
-      const whBody = JSON.stringify({
+      jobs.push({
+        platformId: plat.id,
+        bookingId: b.id,
+        url: plat.webhook_url,
+        secret: decryptSecret(plat.webhook_secret_enc),
         event: 'booking.recall_required',
-        booking_id: b.external_id,
-        route_id: params.routeId,
-        old_permit_post: 'Cadas',
-        new_permit_post: 'Pesanggrahan',
-        reread_url: `${config.PUBLIC_BASE_URL}/baca-ulang/${raw}`,
-        is_archive: params.isArchive,
-        occurred_at: now,
+        body: {
+          event: 'booking.recall_required',
+          booking_id: b.external_id,
+          route_id: params.routeId,
+          old_permit_post: getPost(previous?.permit_post_id)?.name ?? null,
+          new_permit_post: next.post?.name ?? null,
+          route_closed: next.closed,
+          reread_url: `${config.PUBLIC_BASE_URL}/baca-ulang/${raw}`,
+          is_archive: params.cause === 'replay',
+          occurred_at: now,
+        },
       });
-      const ts = Math.floor(Date.now() / 1000);
-      const sig = signWebhook(decryptSecret(plat.webhook_secret_enc), ts, whBody);
-      db.prepare(
-        `INSERT INTO webhook_deliveries (platform_id, booking_id, event, payload, attempt, http_status, sent_at)
-         VALUES (?, ?, 'booking.recall_required', ?, 1, 200, ?)`
-      ).run(plat.id, b.id, JSON.stringify({ signature: sig, body: JSON.parse(whBody) }), now);
     }
   }
 
@@ -124,48 +167,63 @@ export function triggerRecallForRoute(params: {
     replay: params.cause === 'replay',
   });
 
+  await deliverWebhooks(jobs);
   return { recallId, bookingsFlagged: bookings.length, rereadTokens };
 }
 
-export function runMarapiReplay() {
+/** Short summaries of the January 2024 change. Labelled as summaries, never as verbatim MAGMA text. */
+const ARCHIVE_VERSIONS = [
+  {
+    id: 'ver-mar-arch-3km',
+    level: 2,
+    levelLabel: 'Level II (Waspada)',
+    text: 'Masyarakat di sekitar Gunung Marapi dan pendaki/pengunjung agar tidak memasuki wilayah radius 3 km dari kawah.',
+    issuedAt: '2024-01-01',
+    prevId: null,
+    radiusKm: 3,
+  },
+  {
+    id: 'ver-mar-arch-45km',
+    level: 3,
+    levelLabel: 'Level III (Siaga)',
+    text: 'Masyarakat di sekitar Gunung Marapi dan pendaki/pengunjung agar tidak memasuki wilayah radius 4,5 km dari pusat erupsi (Kawah Verbeek) Gunung Marapi.',
+    issuedAt: '2024-01-09',
+    prevId: 'ver-mar-arch-3km',
+    radiusKm: 4.5,
+  },
+] as const;
+
+export async function runMarapiReplay() {
   const now = new Date().toISOString();
-  const text3km =
-    'Masyarakat di sekitar Gunung Marapi dan pendaki/pengunjung agar tidak memasuki wilayah radius 3 km dari kawah.';
-  const text45km =
-    'Masyarakat di sekitar Gunung Marapi dan pendaki/pengunjung agar tidak memasuki wilayah radius 4,5 km dari pusat erupsi (Kawah Verbeek) Gunung Marapi.';
+  for (const v of ARCHIVE_VERSIONS) {
+    db.prepare(
+      `INSERT OR IGNORE INTO rec_versions (id, volcano_code, version_hash, level, level_label, rec_text, rec_text_norm, notice_number, issued_at, source, is_archive, prev_version_id, created_at)
+       VALUES (?, 'MAR', ?, ?, ?, ?, ?, 'ARSIP', ?, 'archive', 1, ?, ?)`
+    ).run(v.id, computeVersionHash('MAR-ARCH', v.level, v.text), v.level, v.levelLabel, v.text, normaliseRecText(v.text), v.issuedAt, v.prevId, now);
+  }
 
-  const vOldId = `ver-mar-arch-3km-${crypto.randomBytes(3).toString('hex')}`;
-  const vNewId = `ver-mar-arch-45km-${crypto.randomBytes(3).toString('hex')}`;
-
-  db.prepare(
-    `INSERT INTO rec_versions (id, volcano_code, version_hash, level, level_label, rec_text, rec_text_norm, notice_number, issued_at, source, is_archive, prev_version_id, created_at)
-     VALUES (?, 'MAR', ?, 2, 'Level II (Waspada)', ?, ?, '202401010600', '2024-01-01T06:00:00Z', 'archive', 1, NULL, ?)`
-  ).run(vOldId, computeVersionHash('MAR-ARCH', 2, text3km + vOldId), text3km, normaliseRecText(text3km), now);
-
-  db.prepare(
-    `INSERT INTO rec_versions (id, volcano_code, version_hash, level, level_label, rec_text, rec_text_norm, notice_number, issued_at, source, is_archive, prev_version_id, created_at)
-     VALUES (?, 'MAR', ?, 3, 'Level III (Siaga)', ?, ?, '202401090600', '2024-01-09T06:00:00Z', 'archive', 1, ?, ?)`
-  ).run(vNewId, computeVersionHash('MAR-ARCH', 3, text45km + vNewId), text45km, normaliseRecText(text45km), vOldId, now);
-
-  db.prepare("INSERT OR REPLACE INTO app_state (key, value) VALUES ('replay_active', 'true')").run();
-
-  const res = triggerRecallForRoute({
+  const [before, after] = ARCHIVE_VERSIONS;
+  // Simulation only: the furthest post still outside the archived radius
+  const outside = db
+    .prepare("SELECT id FROM posts WHERE route_id = 'mar-koto-baru' AND crater_km > ? ORDER BY seq DESC LIMIT 1")
+    .get(after.radiusKm) as { id: string } | undefined;
+  const res = await triggerRecallForRoute({
     routeId: 'mar-koto-baru',
-    oldVersionId: vOldId,
-    newVersionId: vNewId,
+    oldVersionId: before.id,
+    newVersionId: after.id,
     cause: 'replay',
-    isArchive: false,
+    simulatedPermitPostId: outside?.id ?? null,
   });
 
-  return { oldVersionId: vOldId, newVersionId: vNewId, ...res };
+  return { oldVersionId: before.id, newVersionId: after.id, ...res };
 }
 
-export function generateSarManifestCsv(routeId: string, climbDate: string, managerId: string): string {
-  const rows = db
+export function manifestRows(routeId: string, climbDate: string) {
+  return db
     .prepare(
-      `SELECT b.external_id, b.climb_date, b.party_size, b.is_sample,
+      `SELECT b.id, b.external_id, b.climb_date, b.party_size, b.is_sample,
               (SELECT p.name FROM booking_permits bp JOIN posts p ON p.id = bp.permit_post_id WHERE bp.booking_id = b.id ORDER BY bp.rowid ASC LIMIT 1) as permit_at_booking,
-              (SELECT p.name FROM booking_permits bp JOIN posts p ON p.id = bp.permit_post_id WHERE bp.booking_id = b.id ORDER BY bp.rowid DESC LIMIT 1) as permit_now,
+              (SELECT p.name FROM booking_permits bp LEFT JOIN posts p ON p.id = bp.permit_post_id WHERE bp.booking_id = b.id ORDER BY bp.rowid DESC LIMIT 1) as permit_now,
               (SELECT bp.status FROM booking_permits bp WHERE bp.booking_id = b.id ORDER BY bp.rowid DESC LIMIT 1) as ticket_status,
               (SELECT rr.response FROM reread_responses rr WHERE rr.booking_id = b.id ORDER BY rr.rowid DESC LIMIT 1) as reread_response,
               (SELECT rr.responded_at FROM reread_responses rr WHERE rr.booking_id = b.id ORDER BY rr.rowid DESC LIMIT 1) as reread_at
@@ -174,7 +232,10 @@ export function generateSarManifestCsv(routeId: string, climbDate: string, manag
        ORDER BY b.created_at DESC`
     )
     .all(routeId, climbDate, climbDate) as Array<Record<string, any>>;
+}
 
+export function generateSarManifestCsv(routeId: string, climbDate: string, managerId: string): string {
+  const rows = manifestRows(routeId, climbDate);
   const headers = [
     'booking_id',
     'climb_date',
@@ -186,7 +247,6 @@ export function generateSarManifestCsv(routeId: string, climbDate: string, manag
     'reread_at',
     'is_sample',
   ];
-
   const dataRows = rows.map((r) => [
     r.external_id,
     r.climb_date,
@@ -199,18 +259,20 @@ export function generateSarManifestCsv(routeId: string, climbDate: string, manag
     r.is_sample ? 'contoh' : 'asli',
   ]);
 
-  const now = new Date().toISOString();
-  const expId = `exp-${crypto.randomBytes(4).toString('hex')}`;
-  const prev = db.prepare('SELECT hash FROM manifest_exports ORDER BY rowid DESC LIMIT 1').get() as { hash: string } | undefined;
-  const payload = { id: expId, manager_id: managerId, route_id: routeId, date: climbDate || 'ALL', rows: rows.length, exported_at: now };
-  const hash = computeRecordHash(prev?.hash ?? GENESIS_HASH, payload);
-
+  const payload = {
+    id: `exp-${crypto.randomBytes(4).toString('hex')}`,
+    manager_id: managerId,
+    route_id: routeId,
+    date: climbDate || 'ALL',
+    rows: rows.length,
+    exported_at: new Date().toISOString(),
+  };
+  const prevHash = lastHash('manifest_exports');
   db.prepare(
     `INSERT INTO manifest_exports (id, manager_id, route_id, date, rows, exported_at, prev_hash, hash)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(expId, managerId, routeId, climbDate || 'ALL', rows.length, now, prev?.hash ?? GENESIS_HASH, hash);
+  ).run(payload.id, managerId, routeId, payload.date, payload.rows, payload.exported_at, prevHash, computeRecordHash(prevHash, payload));
 
   logEvent('EVT-10', 'manifest_exported', { route_id: routeId, date: climbDate, rows: rows.length });
-
   return buildBomCsv(headers, dataRows);
 }

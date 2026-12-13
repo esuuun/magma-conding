@@ -2,8 +2,18 @@ import crypto from 'node:crypto';
 import { computeRouteLimit, computeVersionHash, evaluatePostState, normaliseRecText, Post, PostCheck } from '@garis/core';
 import { config } from '../config.js';
 import { db, logEvent } from '../db/database.js';
+import { ensureSampleBookings } from '../db/seed.js';
 import { magmaClient } from './magmaClient.js';
 import { triggerRecallForRoute } from './recallService.js';
+
+const HERO_VOLCANOES = ['MAR', 'RIN', 'SMR', 'IJE'];
+
+const LEVEL_LABELS: Record<number, string> = {
+  1: 'Level I (Normal)',
+  2: 'Level II (Waspada)',
+  3: 'Level III (Siaga)',
+  4: 'Level IV (Awas)',
+};
 
 export async function runLayer1ChecksForVersion(versionId: string, volcanoCode: string, volcanoName: string) {
   const routes = db
@@ -15,7 +25,7 @@ export async function runLayer1ChecksForVersion(versionId: string, volcanoCode: 
   for (const r of routes) {
     const posts = db
       .prepare('SELECT * FROM posts WHERE route_id = ? ORDER BY seq ASC')
-      .all(r.id) as unknown as Post[];
+      .all(r.id) as unknown as Array<Post & { lon: number }>;
 
     const checksMap = new Map<string, PostCheck>();
     for (const p of posts) {
@@ -23,46 +33,55 @@ export async function runLayer1ChecksForVersion(versionId: string, volcanoCode: 
       let krbVolcano: string | null = null;
       let advisory: string | null = null;
       let landslide: string | null = null;
-      const gaFlag: boolean | null = null; // ga_rek point check gated by GA_REK_POINT_CHECK flag
 
       try {
-        const res = await magmaClient.getMyLocation(p.lat, (p as any).lon ?? p.lng);
+        const res = await magmaClient.getMyLocation(p.lat, p.lon);
         const d = res?.data;
-        krb = d?.volcano?.indga != null ? Number(d.volcano.indga) : null;
-        krbVolcano = d?.volcano?.namobj ?? null;
-        advisory = d?.volcano_advisory?.remark ?? d?.volcano_advisory?.namobj ?? null;
-        landslide = d?.ground_movement?.unsur ?? null;
+        if (d) {
+          // A successful answer without a volcano zone means "outside every KRB", not "unknown"
+          krb = d.volcano?.indga != null ? Number(d.volcano.indga) : 0;
+          krbVolcano = d.volcano?.namobj ?? null;
+          advisory = d.volcano_advisory?.remark ?? d.volcano_advisory?.namobj ?? null;
+          landslide = d.ground_movement?.unsur ?? null;
+        }
       } catch {
         // Leave unchecked on failure (EC-10)
       }
 
-      const state = evaluatePostState({ krb, krb_volcano: krbVolcano, ga_flag: gaFlag }, volcanoName);
-      const chk: PostCheck = {
+      const state = evaluatePostState({ krb, krb_volcano: krbVolcano, ga_flag: null }, volcanoName);
+      checksMap.set(p.id, {
         version_id: versionId,
         post_id: p.id,
         krb,
         krb_volcano: krbVolcano,
         advisory,
         landslide,
-        ga_flag: gaFlag,
+        ga_flag: null,
         state,
         checked_at: now,
-      };
-      checksMap.set(p.id, chk);
+      });
 
       db.prepare(
         `INSERT INTO post_checks (version_id, post_id, krb, krb_volcano, advisory, landslide, ga_flag, state, checked_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(version_id, post_id) DO UPDATE SET krb = excluded.krb, state = excluded.state, checked_at = excluded.checked_at`
-      ).run(versionId, p.id, krb, krbVolcano, advisory, landslide, null, state, now);
+         VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)
+         ON CONFLICT(version_id, post_id) DO UPDATE SET krb = excluded.krb, krb_volcano = excluded.krb_volcano,
+           advisory = excluded.advisory, landslide = excluded.landslide, state = excluded.state, checked_at = excluded.checked_at`
+      ).run(versionId, p.id, krb, krbVolcano, advisory, landslide, state, now);
     }
 
     const limitRes = computeRouteLimit(posts, checksMap, volcanoName);
-    const limitId = `lim-${crypto.randomBytes(6).toString('hex')}`;
     db.prepare(
       `INSERT INTO route_limits (id, route_id, version_id, layer, limit_post_id, first_flag_post_id, is_archive, computed_at)
        VALUES (?, ?, ?, ?, ?, ?, 0, ?)`
-    ).run(limitId, r.id, versionId, limitRes.layer, limitRes.limit_post_id, limitRes.first_flag_post_id, now);
+    ).run(
+      `lim-${crypto.randomBytes(6).toString('hex')}`,
+      r.id,
+      versionId,
+      limitRes.layer,
+      limitRes.limit_post_id,
+      limitRes.first_flag_post_id,
+      new Date().toISOString()
+    );
 
     logEvent('EVT-02', 'limit_computed', {
       route_id: r.id,
@@ -73,17 +92,11 @@ export async function runLayer1ChecksForVersion(versionId: string, volcanoCode: 
   }
 }
 
-function statusLevelLabel(level: number): string {
-  switch (level) {
-    case 4:
-      return 'Level IV (Awas)';
-    case 3:
-      return 'Level III (Siaga)';
-    case 2:
-      return 'Level II (Waspada)';
-    default:
-      return 'Level I (Normal)';
-  }
+function hasUncheckedPost(versionId: string): boolean {
+  const row = db
+    .prepare("SELECT COUNT(*) as cnt FROM post_checks WHERE version_id = ? AND state = 'unchecked'")
+    .get(versionId) as { cnt: number };
+  return row.cnt > 0;
 }
 
 export async function pollVarOnce() {
@@ -93,34 +106,42 @@ export async function pollVarOnce() {
   for (const item of vars) {
     const ga = item?.gunung_api;
     const lt = item?.laporan_terakhir;
-    if (!ga?.code || !lt?.rekomendasi) continue;
+    const level = Number(ga?.status);
+    // Never fill in a level or a recommendation that MAGMA did not send (§8.2, §8.3)
+    if (!ga?.code || !lt?.rekomendasi || !LEVEL_LABELS[level]) continue;
 
     const code = String(ga.code);
     const name = String(ga.nama ?? code);
-    const level = Number(ga.status ?? 1);
-    const levelLabel = statusLevelLabel(level);
+    const levelLabel = LEVEL_LABELS[level];
     const lat = Number(ga.koordinat?.latitude ?? 0);
     const lon = Number(ga.koordinat?.longitude ?? 0);
 
     db.prepare(
       `INSERT INTO volcanoes (code, name, lat, lon, level, level_label, last_var_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(code) DO UPDATE SET name = excluded.name, level = excluded.level, level_label = excluded.level_label, last_var_at = excluded.last_var_at`
+       ON CONFLICT(code) DO UPDATE SET level = excluded.level, level_label = excluded.level_label, last_var_at = excluded.last_var_at`
     ).run(code, name, lat, lon, level, levelLabel, now);
 
-    // Only version & check routes we actually manage in GARIS
-    const hasRoute = db.prepare('SELECT id FROM routes WHERE volcano_code = ? AND is_archive_only = 0 LIMIT 1').get(code);
-    if (!hasRoute) continue;
+    const routes = db
+      .prepare('SELECT id FROM routes WHERE volcano_code = ? AND is_archive_only = 0')
+      .all(code) as Array<{ id: string }>;
+    if (routes.length === 0) continue;
 
+    const volcanoName = (db.prepare('SELECT name FROM volcanoes WHERE code = ?').get(code) as { name: string }).name;
     const recText = String(lt.rekomendasi);
-    const versionHash = computeVersionHash(code, level, recText);
-    const existing = db.prepare('SELECT id FROM rec_versions WHERE version_hash = ?').get(versionHash);
-    if (existing) continue;
+    const contentHash = computeVersionHash(code, level, recText);
 
     const prev = db
-      .prepare('SELECT id FROM rec_versions WHERE volcano_code = ? AND is_archive = 0 ORDER BY created_at DESC LIMIT 1')
-      .get(code) as { id: string } | undefined;
+      .prepare('SELECT id, level, rec_text FROM rec_versions WHERE volcano_code = ? AND is_archive = 0 ORDER BY rowid DESC LIMIT 1')
+      .get(code) as { id: string; level: number; rec_text: string } | undefined;
 
+    // Compare with the CURRENT version only, so a recommendation that reverts is still a change
+    if (prev && computeVersionHash(code, prev.level, prev.rec_text) === contentHash) {
+      if (hasUncheckedPost(prev.id)) await runLayer1ChecksForVersion(prev.id, code, volcanoName);
+      continue;
+    }
+
+    const seen = db.prepare('SELECT id FROM rec_versions WHERE version_hash = ?').get(contentHash);
     const versionId = `ver-${code.toLowerCase()}-${crypto.randomBytes(4).toString('hex')}`;
     db.prepare(
       `INSERT INTO rec_versions (id, volcano_code, version_hash, level, level_label, rec_text, rec_text_norm, notice_number, issued_at, source, is_archive, prev_version_id, created_at)
@@ -128,46 +149,38 @@ export async function pollVarOnce() {
     ).run(
       versionId,
       code,
-      versionHash,
+      seen ? `${contentHash}:${versionId}` : contentHash,
       level,
       levelLabel,
       recText,
       normaliseRecText(recText),
-      String(lt.noticenumber ?? 'LATEST'),
+      String(lt.noticenumber ?? '-'),
       String(lt.tanggal ?? now),
       prev?.id ?? null,
       now
     );
 
-    logEvent('EVT-01', 'rec_version_created', {
-      volcano_code: code,
-      version_id: versionId,
-      notice_number: lt.noticenumber,
-      trigger: 'text',
-    });
+    logEvent('EVT-01', 'rec_version_created', { volcano_code: code, version_id: versionId, notice_number: lt.noticenumber });
 
-    await runLayer1ChecksForVersion(versionId, code, name);
+    await runLayer1ChecksForVersion(versionId, code, volcanoName);
 
     if (prev) {
-      const routes = db
-        .prepare('SELECT id FROM routes WHERE volcano_code = ? AND is_archive_only = 0')
-        .all(code) as Array<{ id: string }>;
       for (const rt of routes) {
-        triggerRecallForRoute({
+        await triggerRecallForRoute({
           routeId: rt.id,
           oldVersionId: prev.id,
           newVersionId: versionId,
           cause: 'version',
-          isArchive: false,
         });
       }
     }
   }
+
+  ensureSampleBookings();
 }
 
 export async function pollVisualForHeroVolcanoes() {
-  const codes = ['MAR', 'RIN', 'SMR', 'IJE'];
-  for (const code of codes) {
+  for (const code of HERO_VOLCANOES) {
     try {
       const res = await magmaClient.getVolcanoVisual(code);
       const cams = res?.data?.data ?? [];
@@ -186,13 +199,13 @@ export async function pollVisualForHeroVolcanoes() {
   }
 }
 
-export function startWorkerLoops() {
-  const safeRun = (fn: () => Promise<void>) => {
-    fn().catch((err) => {
-      console.error('[worker] job error:', err instanceof Error ? err.message : String(err));
-    });
-  };
+function safeRun(fn: () => Promise<void>) {
+  return fn().catch((err) => {
+    console.error('[worker] job error:', err instanceof Error ? err.message : String(err));
+  });
+}
 
+export function startWorkerLoops() {
   setTimeout(() => safeRun(pollVarOnce), 2000);
   setTimeout(() => safeRun(pollVisualForHeroVolcanoes), 4000);
 
@@ -200,28 +213,20 @@ export function startWorkerLoops() {
   setInterval(() => safeRun(pollVisualForHeroVolcanoes), config.POLL_VISUAL_S * 1000);
 }
 
-let lastSyncMs = 0;
-let inFlightSync: Promise<void> | null = null;
+let lastAttemptMs = 0;
+let inFlightSync: Promise<unknown> | null = null;
 
+/** Serverless replacement for the worker loop: at most one sync per POLL_VAR_S, success or not. */
 export async function ensureFreshMagmaData(maxWaitMs = 8000): Promise<void> {
-  const now = Date.now();
-  const cctvCount = (db.prepare('SELECT COUNT(*) as cnt FROM cctv_frames').get() as { cnt: number }).cnt;
-  const needsSync = cctvCount === 0 || now - lastSyncMs > config.POLL_VAR_S * 1000;
-  if (!needsSync) return;
-
   if (!inFlightSync) {
-    inFlightSync = (async () => {
-      try {
-        await Promise.allSettled([pollVarOnce(), pollVisualForHeroVolcanoes()]);
-        lastSyncMs = Date.now();
-      } finally {
+    if (Date.now() - lastAttemptMs < config.POLL_VAR_S * 1000) return;
+    lastAttemptMs = Date.now();
+    inFlightSync = safeRun(pollVarOnce)
+      .then(() => safeRun(pollVisualForHeroVolcanoes))
+      .finally(() => {
         inFlightSync = null;
-      }
-    })();
+      });
   }
 
-  await Promise.race([
-    inFlightSync,
-    new Promise<void>((resolve) => setTimeout(resolve, maxWaitMs)),
-  ]);
+  await Promise.race([inFlightSync, new Promise<void>((resolve) => setTimeout(resolve, maxWaitMs))]);
 }

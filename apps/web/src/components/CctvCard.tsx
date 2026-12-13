@@ -106,7 +106,7 @@ export function CctvCard({
         )}
 
         <div style={{ zIndex: 2, fontSize: 12.5, color: 'rgba(255,255,255,0.92)', marginTop: 'auto' }}>
-          {cctv?.captured_at ? `Diambil ${formatWib(cctv.captured_at)}` : COPY.cctv.empty}
+          {cctv?.captured_at ? `MAGMA · ${formatWib(cctv.captured_at)}` : COPY.cctv.empty}
         </div>
       </motion.div>
 
@@ -162,7 +162,7 @@ export function CctvCard({
               />
 
               <div className="t-cap" style={{ marginTop: 10 }}>
-                Sumber: MAGMA Indonesia, PVMBG. GARIS bukan kanal peringatan resmi PVMBG.
+                {COPY.sourceLine(cctv.captured_at ? `Diambil ${formatWib(cctv.captured_at)}` : 'Waktu tidak tersedia')}
               </div>
             </motion.div>
           </motion.div>

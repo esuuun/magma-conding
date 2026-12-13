@@ -1,72 +1,67 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { COPY } from '@garis/core';
 import { Banner } from '../components/Feedback';
 import { ExpandablePanel } from '../components/MotionPrimitives';
 import { RouteStepper } from '../components/RouteStepper';
 import { SourceLine } from '../components/SourceLine';
+import { fetchJson, headline } from '../lib';
 
+/** Embedded in partner sites. Read only: no API key ever reaches the browser. */
 export function WidgetFramePage() {
   const { route = 'mar-koto-baru' } = useParams();
   const [params] = useSearchParams();
   const [data, setData] = useState<any | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const climbDate = params.get('climb_date') ?? new Date().toISOString().slice(0, 10);
-    fetch('/api/cek-izin', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-API-Key': 'pk_contoh_booking_2026' },
-      body: JSON.stringify({
-        volcano_code: route.split('-')[0].toUpperCase(),
-        route_id: route,
-        climb_date: climbDate,
-        booking_id: params.get('booking_id') || undefined,
-      }),
-    })
-      .then((r) => r.json())
+    const bookingId = params.get('booking_id');
+    const query = bookingId ? `?booking_id=${encodeURIComponent(bookingId)}` : '';
+    fetchJson(`/api/public/status/${encodeURIComponent(route)}${query}`)
       .then((d) => {
         setData(d);
         window.parent?.postMessage(
-          {
-            type: 'garis:status',
-            status: d.status,
-            permit_until_post: d.permit_until_post,
-            version_id: d.recommendation?.version_id,
-          },
+          { type: 'garis:status', status: d.status, permit_until_post: d.permit_until_post, version_id: d.recommendation?.version_id },
           '*'
         );
+      })
+      .catch((err: Error) => {
+        setError(err.message);
+        window.parent?.postMessage({ type: 'garis:status', status: 'error', permit_until_post: null }, '*');
       });
   }, [route]);
 
-  if (!data) return <div className="card">Memuat status jalur...</div>;
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => {
+      window.parent?.postMessage({ type: 'garis:height', height: el.scrollHeight + 4 }, '*');
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [data]);
+
+  if (!data) return <div className="card">{error ?? 'Memuat status jalur...'}</div>;
+
+  const head = headline(data);
 
   return (
-    <div style={{ display: 'grid', gap: 12 }}>
+    <div ref={rootRef} style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 12 }}>
       {data.override && (
-        <Banner
-          tone="peach"
-          title="Jalur dibuka melewati batas izin"
-          subtitle={`${data.override.manager_name}: "${data.override.reason}"`}
-        />
+        <Banner tone="peach" title="Jalur dibuka melewati batas izin" subtitle={`${data.override.manager_name}: "${data.override.reason}"`} />
       )}
 
-      <div
-        style={{
-          background: data.status === 'override_open' ? 'var(--peringatan)' : 'var(--oranye-utama)',
-          color: '#fff',
-          borderRadius: 22,
-          padding: 18,
-        }}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span style={{ fontSize: 13 }}>Izin pendakian sampai</span>
-          <span className="pill" style={{ background: 'rgba(17,28,36,0.25)', color: '#fff', fontSize: 12 }}>
-            {data.recommendation?.level_label ?? 'MAGMA'}
-          </span>
+      <div style={{ background: data.status === 'override_open' ? 'var(--peringatan)' : 'var(--oranye-utama)', color: '#fff', borderRadius: 22, padding: 18, minWidth: 0 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+          <span style={{ fontSize: 13 }}>{head.label}</span>
+          {data.recommendation && (
+            <span className="pill" style={{ background: 'rgba(17,28,36,0.25)', color: '#fff', fontSize: 12 }}>{data.recommendation.level_label}</span>
+          )}
         </div>
-        <div className="t-h1" style={{ marginTop: 6 }}>{data.permit_until_post?.name ?? data.status_label}</div>
-        <RouteStepper posts={data.posts ?? []} limitPostId={data.permit_until_post?.id ?? null} />
+        <div className="t-h1" style={{ marginTop: 6 }}>{head.value}</div>
+        <RouteStepper posts={data.posts ?? []} limitPostId={data.status === 'ok' || data.status === 'override_open' ? data.permit_until_post?.id ?? null : null} />
       </div>
 
       {data.recommendation && (
@@ -89,7 +84,7 @@ export function WidgetFramePage() {
         </div>
       )}
 
-      {data.permit_until_post && (
+      {(data.status === 'ok' || data.status === 'override_open') && data.permit_until_post && (
         <div style={{ background: 'var(--kanvas-2)', borderRadius: 14, padding: '10px 14px', fontSize: 13 }}>
           {COPY.permitScope(data.permit_until_post.name)}
         </div>

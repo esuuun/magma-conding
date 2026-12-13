@@ -1,35 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { GENESIS_HASH } from '@garis/core';
 import { config } from '../config.js';
 
-fs.mkdirSync(path.dirname(config.sqliteAbsPath), { recursive: true });
+if (config.sqliteAbsPath !== ':memory:') fs.mkdirSync(path.dirname(config.sqliteAbsPath), { recursive: true });
 
 export const db = new DatabaseSync(config.sqliteAbsPath);
 db.exec('PRAGMA journal_mode = WAL;');
 db.exec('PRAGMA foreign_keys = ON;');
 db.exec('PRAGMA busy_timeout = 5000;');
-
-// Migrate legacy prototype bookings table if missing TSD v2 columns (while preserving magma_tokens!)
-try {
-  const cols = db.prepare('PRAGMA table_info(bookings)').all() as Array<{ name: string }>;
-  if (cols.length > 0 && !cols.some((c) => c.name === 'party_size')) {
-    db.exec('DROP TABLE bookings;');
-  }
-  const whCols = db.prepare('PRAGMA table_info(webhook_deliveries)').all() as Array<{ name: string }>;
-  if (whCols.length > 0 && !whCols.some((c) => c.name === 'platform_id')) {
-    db.exec('DROP TABLE webhook_deliveries;');
-  }
-  // Fix any legacy rows where gunung_api.deskripsi was stored in level_label
-  db.exec(`
-    UPDATE volcanoes SET level_label = CASE level
-      WHEN 4 THEN 'Level IV (Awas)'
-      WHEN 3 THEN 'Level III (Siaga)'
-      WHEN 2 THEN 'Level II (Waspada)'
-      ELSE 'Level I (Normal)'
-    END WHERE level_label LIKE 'Terletak di%' OR level_label NOT LIKE 'Level%';
-  `);
-} catch {}
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS magma_tokens (
@@ -300,7 +280,7 @@ const appendOnlyTables = [
   'recalls',
   'reread_responses',
   'manifest_exports',
-];
+] as const;
 
 for (const tbl of appendOnlyTables) {
   db.exec(`
@@ -318,4 +298,18 @@ export function logEvent(eventCode: string, name: string, properties: Record<str
     JSON.stringify(properties),
     new Date().toISOString()
   );
+}
+
+export function lastHash(table: (typeof appendOnlyTables)[number]): string {
+  const row = db.prepare(`SELECT hash FROM ${table} ORDER BY rowid DESC LIMIT 1`).get() as { hash: string } | undefined;
+  return row?.hash ?? GENESIS_HASH;
+}
+
+export function getState(key: string): string | null {
+  const row = db.prepare('SELECT value FROM app_state WHERE key = ?').get(key) as { value: string } | undefined;
+  return row?.value ?? null;
+}
+
+export function setState(key: string, value: string) {
+  db.prepare('INSERT OR REPLACE INTO app_state (key, value) VALUES (?, ?)').run(key, value);
 }

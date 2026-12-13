@@ -35,7 +35,8 @@ export function computeRouteLimit(
     return {
       post: p,
       state: chk ? chk.state : evaluatePostState(chk, volcanoName),
-      hasKrb: Boolean(chk && chk.krb !== null),
+      // krb 0 = checked and outside every KRB zone; it is not hazard data by itself
+      hasKrb: Boolean(chk && chk.krb !== null && chk.krb > 0),
     };
   });
 

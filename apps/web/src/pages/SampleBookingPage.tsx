@@ -2,154 +2,164 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { ArrowLeft, MoreHorizontal } from 'lucide-react';
-import { COPY } from '@garis/core';
+import { COPY, todayWib } from '@garis/core';
 import { PageTransition, SPRING_SMOOTH, StaggerGrid, StaggerItem } from '../components/MotionPrimitives';
+import { fetchJson, ROUTE_OPTIONS } from '../lib';
+
+interface WidgetState {
+  status: string;
+  permit_until_post: { id: string; name: string } | null;
+  version_id?: string;
+}
+
+const EMPTY_WIDGET: WidgetState = { status: 'loading', permit_until_post: null };
+const MAX_PARTY = 10;
+
+const WAITING_LABEL: Record<string, string> = {
+  loading: 'Memeriksa izin...',
+  data_stale: 'Data belum terkini',
+  closed_by_manager: 'Jalur ditutup',
+  needs_manager_ack: 'Menunggu pengelola',
+};
 
 export function SampleBookingPage() {
   const [step, setStep] = useState<1 | 2>(1);
   const [routeId, setRouteId] = useState('mar-koto-baru');
-  const [climbDate, setClimbDate] = useState(() => new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10));
+  const [climbDate, setClimbDate] = useState(() => todayWib());
   const [partySize, setPartySize] = useState(4);
-  const [widgetState, setWidgetState] = useState<{ status: string; permit_until_post: { id: string; name: string } | null; version_id?: string }>({
-    status: 'needs_manager_ack',
-    permit_until_post: null,
-  });
+  const [widget, setWidget] = useState<WidgetState>(EMPTY_WIDGET);
+  const [frameHeight, setFrameHeight] = useState(420);
   const [bookings, setBookings] = useState<any[]>([]);
   const [createdTicket, setCreatedTicket] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [paying, setPaying] = useState(false);
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
-    function onMsg(ev: MessageEvent) {
-      if (ev.data?.type === 'garis:status') {
-        setWidgetState(ev.data);
-      }
+    function onMessage(ev: MessageEvent) {
+      if (ev.origin !== window.location.origin) return;
+      if (ev.data?.type === 'garis:status') setWidget(ev.data);
+      if (ev.data?.type === 'garis:height') setFrameHeight(Math.ceil(Number(ev.data.height)) || 420);
     }
-    window.addEventListener('message', onMsg);
-    return () => window.removeEventListener('message', onMsg);
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
   }, []);
 
-  async function loadBookings() {
-    const r = await fetch('/api/public/sample-bookings');
-    if (r.ok) {
-      const j = await r.json();
-      setBookings(j.bookings ?? []);
-    }
+  function loadBookings() {
+    fetchJson('/api/public/sample-bookings')
+      .then((j) => setBookings(j.bookings ?? []))
+      .catch(() => {});
   }
 
-  useEffect(() => {
-    loadBookings();
-  }, []);
+  useEffect(loadBookings, []);
 
-  const canPay = widgetState.status === 'ok' || widgetState.status === 'override_open';
+  useEffect(() => {
+    setWidget(EMPTY_WIDGET);
+    setCreatedTicket(null);
+    setError(null);
+  }, [routeId, climbDate]);
+
+  const canPay = (widget.status === 'ok' || widget.status === 'override_open') && Boolean(widget.permit_until_post);
+  const dateValid = Boolean(climbDate) && climbDate >= todayWib();
 
   async function handlePay() {
-    if (!canPay || !widgetState.permit_until_post) return;
-    const extId = `CB-${Math.floor(100000 + Math.random() * 899999)}`;
-    const res = await fetch(`/api/bookings/${extId}/confirm`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-API-Key': 'pk_contoh_booking_2026',
-      },
-      body: JSON.stringify({
-        volcano_code: routeId.split('-')[0].toUpperCase(),
-        route_id: routeId,
-        climb_date: climbDate,
-        party_size: partySize,
-        version_id: widgetState.version_id ?? 'ver-mar-seed',
-        permit_post_id: widgetState.permit_until_post.id,
-        is_sample: true,
-      }),
-    });
-    const json = await res.json();
-    if (res.ok) {
+    if (!canPay || !widget.permit_until_post) return;
+    setPaying(true);
+    setError(null);
+    try {
+      const json = await fetchJson('/api/demo/bookings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          route_id: routeId,
+          climb_date: climbDate,
+          party_size: partySize,
+          version_id: widget.version_id,
+          permit_post_id: widget.permit_until_post.id,
+        }),
+      });
       setCreatedTicket(json.ticket_code);
       loadBookings();
+    } catch (err) {
+      setError((err as Error).message);
+      setReload((n) => n + 1);
+    } finally {
+      setPaying(false);
     }
   }
 
   return (
     <PageTransition>
-      <div style={{ maxWidth: 440, margin: '0 auto', padding: '12px 16px 60px', display: 'grid', gap: 16 }}>
+      <div className="page-narrow">
         <header className="mobile-header">
-          <button type="button" className="icon-circle" onClick={() => setStep(1)} aria-label="Kembali">
+          <button type="button" className="icon-circle" onClick={() => setStep(1)} aria-label="Kembali" style={{ visibility: step === 2 ? 'visible' : 'hidden' }}>
             <ArrowLeft size={18} />
           </button>
           <span className="t-label">{step === 1 ? 'Pesan pendakian' : 'Ringkasan'}</span>
-          <Link to="/konsol" className="icon-circle" aria-label="Konsol">
+          <Link to="/konsol" className="icon-circle" aria-label="Konsol pengelola">
             <MoreHorizontal size={18} />
           </Link>
         </header>
 
         <AnimatePresence mode="wait">
           {step === 1 ? (
-            <motion.div
-              key="step1"
-              initial={{ opacity: 0, x: -12 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -12 }}
-              transition={SPRING_SMOOTH}
-              style={{ display: 'grid', gap: 14 }}
-            >
+            <motion.div key="step1" initial={{ opacity: 0, x: -12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -12 }} transition={SPRING_SMOOTH} style={{ display: 'grid', gap: 14 }}>
               <h1 className="t-h2">Mau naik kapan?</h1>
 
               <div className="card" style={{ display: 'grid', gap: 14 }}>
-                <div>
-                  <label className="t-cap" style={{ display: 'block', marginBottom: 6 }}>Jalur</label>
+                <label className="t-cap" style={{ display: 'grid', gap: 6 }}>
+                  Jalur
                   <select className="input-field" value={routeId} onChange={(e) => setRouteId(e.target.value)}>
-                    <option value="mar-koto-baru">Koto Baru, Gunung Marapi</option>
-                    <option value="rin-sembalun">Sembalun, Gunung Rinjani</option>
-                    <option value="smr-ranu-pani">Ranu Pani, Gunung Semeru</option>
+                    {ROUTE_OPTIONS.map((r) => (
+                      <option key={r.id} value={r.id}>{r.label}</option>
+                    ))}
                   </select>
-                </div>
+                </label>
 
-                <div>
-                  <label className="t-cap" style={{ display: 'block', marginBottom: 6 }}>Tanggal</label>
-                  <input className="input-field" type="date" value={climbDate} onChange={(e) => setClimbDate(e.target.value)} />
-                </div>
+                <label className="t-cap" style={{ display: 'grid', gap: 6 }}>
+                  Tanggal
+                  <input className="input-field" type="date" min={todayWib()} value={climbDate} onChange={(e) => setClimbDate(e.target.value)} />
+                </label>
 
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: 4 }}>
                   <span className="t-body">Pendaki</span>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                    <button type="button" className="icon-circle" style={{ width: 32, height: 32, background: 'var(--kanvas)' }} onClick={() => setPartySize(Math.max(1, partySize - 1))}>-</button>
+                    <button type="button" aria-label="Kurangi pendaki" className="icon-circle" style={{ width: 36, height: 36, background: 'var(--kanvas)' }} onClick={() => setPartySize(Math.max(1, partySize - 1))}>-</button>
                     <strong>{partySize} orang</strong>
-                    <button type="button" className="icon-circle" style={{ width: 32, height: 32, background: 'var(--gelap)', color: '#fff' }} onClick={() => setPartySize(partySize + 1)}>+</button>
+                    <button type="button" aria-label="Tambah pendaki" className="icon-circle" style={{ width: 36, height: 36, background: 'var(--gelap)', color: '#fff' }} onClick={() => setPartySize(Math.min(MAX_PARTY, partySize + 1))}>+</button>
                   </div>
                 </div>
               </div>
 
-              <button type="button" className="btn-pill btn-primary" onClick={() => setStep(2)}>
+              <button type="button" className="btn-pill btn-primary" disabled={!dateValid} onClick={() => setStep(2)}>
                 Lanjut
               </button>
             </motion.div>
           ) : (
-            <motion.div
-              key="step2"
-              initial={{ opacity: 0, x: 12 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: 12 }}
-              transition={SPRING_SMOOTH}
-              style={{ display: 'grid', gap: 14 }}
-            >
+            <motion.div key="step2" initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 12 }} transition={SPRING_SMOOTH} style={{ display: 'grid', gap: 14 }}>
               <iframe
-                src={`/widget/${routeId}?climb_date=${climbDate}`}
-                title="GARIS Widget"
-                style={{ width: '100%', minHeight: 380, border: 0, borderRadius: 20 }}
+                key={reload}
+                src={`/widget/${routeId}`}
+                title="Status izin dari GARIS"
+                style={{ width: '100%', height: frameHeight, border: 0, borderRadius: 20 }}
               />
 
-              <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              {error && <div className="card" role="alert" style={{ background: 'var(--oranye-pucat)' }}>{error}</div>}
+
+              <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
                 <div>
                   <div className="t-cap">Total (contoh)</div>
                   <div className="t-h2">Rp{(partySize * 20000).toLocaleString('id-ID')}</div>
                 </div>
-                <button className="btn-pill btn-primary" disabled={!canPay} onClick={handlePay}>
-                  {canPay && widgetState.permit_until_post
-                    ? COPY.permitPay(widgetState.permit_until_post.name)
-                    : 'Menunggu pengelola'}
+                <button className="btn-pill btn-primary" style={{ flex: '1 1 160px' }} disabled={!canPay || paying} onClick={handlePay}>
+                  {canPay && widget.permit_until_post
+                    ? paying ? 'Memproses...' : COPY.permitPay(widget.permit_until_post.name)
+                    : WAITING_LABEL[widget.status] ?? 'Belum bisa dipesan'}
                 </button>
               </div>
 
               {createdTicket && (
-                <div className="card" style={{ background: 'var(--biru-pendamping)' }}>
+                <div className="card" role="status" style={{ background: 'var(--biru-pendamping)' }}>
                   <strong>E-tiket contoh terbit:</strong> <Link to={`/tiket/${createdTicket}`}>{createdTicket}</Link>
                 </div>
               )}
@@ -159,24 +169,16 @@ export function SampleBookingPage() {
 
         <div className="card">
           <h3 className="t-label" style={{ marginBottom: 10 }}>Pesanan contoh</h3>
+          {bookings.length === 0 && <p className="t-cap">Belum ada. Pesanan contoh muncul setelah data MAGMA masuk.</p>}
           <StaggerGrid style={{ display: 'grid', gap: 8 }}>
             {bookings.slice(0, 4).map((b) => (
               <StaggerItem key={b.id}>
                 <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    padding: '10px 12px',
-                    borderRadius: 14,
-                    background: b.permit_status === 'recall_required' ? 'var(--oranye-utama)' : 'var(--biru-pendamping)',
-                    color: b.permit_status === 'recall_required' ? '#fff' : 'var(--gelap)',
-                    fontSize: 13,
-                  }}
+                  style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, padding: '10px 12px', borderRadius: 14, fontSize: 13, background: b.permit_status === 'recall_required' ? 'var(--oranye-utama)' : 'var(--biru-pendamping)', color: b.permit_status === 'recall_required' ? '#fff' : 'var(--gelap)' }}
                 >
                   <span><strong>{b.external_id}</strong> · {b.permit_post_name ?? '-'}</span>
                   {b.ticket_code && (
-                    <Link to={`/tiket/${b.ticket_code}`} style={{ color: 'inherit', fontWeight: 700 }}>
+                    <Link to={`/tiket/${b.ticket_code}`} style={{ color: 'inherit', fontWeight: 700, whiteSpace: 'nowrap' }}>
                       Tiket →
                     </Link>
                   )}

@@ -1,18 +1,16 @@
 import crypto from 'node:crypto';
-import { computeRecordHash, GENESIS_HASH, verifyHashChain } from '@garis/core';
-import { db, logEvent } from '../db/database.js';
+import { computeRecordHash, verifyHashChain } from '@garis/core';
+import { db, lastHash, logEvent } from '../db/database.js';
+import { currentAck, currentLimit, currentVersion, getPost, PostRow } from './permitService.js';
 import { triggerRecallForRoute } from './recallService.js';
 
 export interface SignBuktiBacaInput {
   routeId: string;
   versionId: string;
-  limitId: string;
   loadedAckId?: string | null;
   decision: 'keep' | 'earlier' | 'close' | 'override';
   permitPostId?: string | null;
   reason: string;
-  confirmCount?: number;
-  isPublic?: boolean;
   managerId: string;
   managerName: string;
 }
@@ -23,117 +21,140 @@ export class ConflictError extends Error {
   }
 }
 
-export function signBuktiBaca(input: SignBuktiBacaInput) {
+export class DecisionError extends Error {}
+
+/** The limit is always read server side; a decision can only move it in the direction it claims. */
+function resolvePermitPost(input: SignBuktiBacaInput, limitPost: PostRow | undefined): string | null {
+  if (input.decision === 'close') return null;
+
+  if (input.decision === 'keep') {
+    if (!limitPost) {
+      throw new DecisionError('Batas belum bisa dihitung dari data PVMBG. Pilih "Tutup jalur" atau "Buka melewati batas".');
+    }
+    return limitPost.id;
+  }
+
+  // Without a computed limit, opening any post carries the public override accountability
+  if (input.decision === 'earlier' && !limitPost) {
+    throw new DecisionError('Batas belum bisa dihitung, jadi "Batasi lebih awal" tidak berlaku. Pakai "Buka melewati batas".');
+  }
+  const chosen = getPost(input.permitPostId);
+  if (!chosen || chosen.route_id !== input.routeId) {
+    throw new DecisionError('Pos yang dipilih tidak ada di jalur ini.');
+  }
+  if (input.decision === 'earlier' && chosen.seq >= limitPost!.seq) {
+    throw new DecisionError(`Pos harus sebelum ${limitPost!.name}. Untuk melewatinya pakai "Buka melewati batas".`);
+  }
+  if (input.decision === 'override' && limitPost && chosen.seq <= limitPost.seq) {
+    throw new DecisionError(`Pos harus melewati ${limitPost.name}.`);
+  }
+  return chosen.id;
+}
+
+function insertAck(input: SignBuktiBacaInput) {
+  const route = db.prepare('SELECT volcano_code FROM routes WHERE id = ?').get(input.routeId) as
+    | { volcano_code: string }
+    | undefined;
+  const version = route ? currentVersion(route.volcano_code) : undefined;
+  if (!version || version.id !== input.versionId) {
+    throw new ConflictError('VERSION_MISMATCH', 'Rekomendasi sudah diperbarui. Muat ulang untuk membaca versi terbaru.');
+  }
+
+  const latestAck = currentAck(input.routeId, input.versionId);
+  if (input.loadedAckId !== undefined && (latestAck?.id ?? null) !== (input.loadedAckId ?? null)) {
+    throw new ConflictError('ALREADY_SIGNED', `${latestAck?.manager_name ?? 'Pengelola lain'} sudah menandatangani.`, latestAck);
+  }
+
+  const limit = currentLimit(input.routeId, input.versionId);
+  if (!limit) {
+    throw new DecisionError('Pos jalur belum selesai dicek ke data PVMBG. Coba lagi sebentar.');
+  }
+
+  const record = {
+    id: `ack-${crypto.randomBytes(6).toString('hex')}`,
+    route_id: input.routeId,
+    version_id: input.versionId,
+    limit_id: limit.id as string,
+    manager_id: input.managerId,
+    manager_name: input.managerName,
+    decision: input.decision,
+    permit_post_id: resolvePermitPost(input, getPost(limit.limit_post_id)),
+    reason: input.reason.trim(),
+    is_public: input.decision === 'override' ? 1 : 0,
+    is_archive: 0,
+    signed_at: new Date().toISOString(),
+  };
+  const prevHash = lastHash('manager_acks');
+  const hash = computeRecordHash(prevHash, record);
+
+  db.prepare(
+    `INSERT INTO manager_acks (id, route_id, version_id, limit_id, manager_id, manager_name, decision, permit_post_id, reason, is_public, is_archive, signed_at, prev_hash, hash)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    record.id,
+    record.route_id,
+    record.version_id,
+    record.limit_id,
+    record.manager_id,
+    record.manager_name,
+    record.decision,
+    record.permit_post_id,
+    record.reason,
+    record.is_public,
+    record.is_archive,
+    record.signed_at,
+    prevHash,
+    hash
+  );
+
+  return { ...record, prev_hash: prevHash, hash };
+}
+
+export async function signBuktiBaca(input: SignBuktiBacaInput) {
   db.exec('BEGIN IMMEDIATE');
+  let ack: ReturnType<typeof insertAck>;
   try {
-    const latestVer = db
-      .prepare('SELECT id FROM rec_versions WHERE volcano_code = (SELECT volcano_code FROM routes WHERE id = ?) AND is_archive = 0 ORDER BY created_at DESC LIMIT 1')
-      .get(input.routeId) as { id: string } | undefined;
-
-    if (!latestVer || latestVer.id !== input.versionId) {
-      throw new ConflictError('VERSION_MISMATCH', 'Rekomendasi sudah diperbarui. Muat ulang untuk membaca versi terbaru.');
-    }
-
-    const latestAck = db
-      .prepare('SELECT id, manager_name, signed_at FROM manager_acks WHERE route_id = ? AND version_id = ? AND is_archive = 0 ORDER BY rowid DESC LIMIT 1')
-      .get(input.routeId, input.versionId) as { id: string; manager_name: string; signed_at: string } | undefined;
-
-    if (input.loadedAckId !== undefined && (latestAck?.id ?? null) !== (input.loadedAckId ?? null)) {
-      throw new ConflictError('ALREADY_SIGNED', `${latestAck?.manager_name ?? 'Pengelola lain'} sudah menandatangani.`, latestAck);
-    }
-
-    const limitRow = db
-      .prepare('SELECT limit_post_id FROM route_limits WHERE id = ?')
-      .get(input.limitId) as { limit_post_id: string | null } | undefined;
-
-    const finalPermitPostId =
-      input.decision === 'keep'
-        ? limitRow?.limit_post_id ?? null
-        : input.decision === 'close'
-          ? null
-          : input.permitPostId ?? null;
-
-    const prevRow = db
-      .prepare('SELECT hash FROM manager_acks ORDER BY rowid DESC LIMIT 1')
-      .get() as { hash: string } | undefined;
-    const prevHash = prevRow?.hash ?? GENESIS_HASH;
-    const id = `ack-${crypto.randomBytes(6).toString('hex')}`;
-    const signedAt = new Date().toISOString();
-
-    const recordWithoutHash = {
-      id,
-      route_id: input.routeId,
-      version_id: input.versionId,
-      limit_id: input.limitId,
-      manager_id: input.managerId,
-      manager_name: input.managerName,
-      decision: input.decision,
-      permit_post_id: finalPermitPostId,
-      reason: input.reason.trim(),
-      is_public: input.decision === 'override' ? 1 : 0,
-      is_archive: 0,
-      signed_at: signedAt,
-    };
-
-    const hash = computeRecordHash(prevHash, recordWithoutHash);
-
-    db.prepare(
-      `INSERT INTO manager_acks (id, route_id, version_id, limit_id, manager_id, manager_name, decision, permit_post_id, reason, is_public, is_archive, signed_at, prev_hash, hash)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`
-    ).run(
-      id,
-      input.routeId,
-      input.versionId,
-      input.limitId,
-      input.managerId,
-      input.managerName,
-      input.decision,
-      finalPermitPostId,
-      input.reason.trim(),
-      input.decision === 'override' ? 1 : 0,
-      signedAt,
-      prevHash,
-      hash
-    );
-
+    ack = insertAck(input);
     db.exec('COMMIT');
-
-    logEvent('EVT-03', 'manager_ack_signed', {
-      route_id: input.routeId,
-      version_id: input.versionId,
-      decision: input.decision,
-    });
-    if (input.decision === 'override') {
-      logEvent('EVT-04', 'override_signed', {
-        route_id: input.routeId,
-        version_id: input.versionId,
-        reason_length: input.reason.trim().length,
-        permit_until_post: finalPermitPostId,
-      });
-    }
-
-    if (input.decision === 'earlier' || input.decision === 'close') {
-      triggerRecallForRoute({
-        routeId: input.routeId,
-        oldVersionId: input.versionId,
-        newVersionId: input.versionId,
-        cause: 'tighten',
-        isArchive: false,
-      });
-    }
-
-    return { ...recordWithoutHash, prev_hash: prevHash, hash };
   } catch (err) {
     db.exec('ROLLBACK');
     throw err;
   }
+
+  logEvent('EVT-03', 'manager_ack_signed', {
+    route_id: input.routeId,
+    version_id: input.versionId,
+    decision: input.decision,
+  });
+  if (input.decision === 'override') {
+    logEvent('EVT-04', 'override_signed', {
+      route_id: input.routeId,
+      version_id: input.versionId,
+      reason_length: ack.reason.length,
+      permit_until_post: ack.permit_post_id,
+    });
+  }
+
+  // A decision can tighten bookings that already hold a further permit
+  if (input.decision !== 'override') {
+    await triggerRecallForRoute({
+      routeId: input.routeId,
+      oldVersionId: input.versionId,
+      newVersionId: input.versionId,
+      cause: 'tighten',
+    });
+  }
+
+  return ack;
 }
 
+const CHAINED_TABLES = ['manager_acks', 'booking_permits', 'recalls', 'reread_responses', 'manifest_exports'] as const;
+
 export function verifyAllAuditChains() {
-  const acks = db.prepare('SELECT * FROM manager_acks ORDER BY rowid ASC').all() as any[];
-  const permits = db.prepare('SELECT * FROM booking_permits ORDER BY rowid ASC').all() as any[];
-  return {
-    manager_acks: verifyHashChain(acks),
-    booking_permits: verifyHashChain(permits),
-  };
+  return Object.fromEntries(
+    CHAINED_TABLES.map((table) => [
+      table,
+      verifyHashChain(db.prepare(`SELECT * FROM ${table} ORDER BY rowid ASC`).all() as any[]),
+    ])
+  ) as Record<(typeof CHAINED_TABLES)[number], ReturnType<typeof verifyHashChain>>;
 }

@@ -1,33 +1,36 @@
 import { useEffect, useState } from 'react';
+import { COPY } from '@garis/core';
 import { useNavigate } from 'react-router-dom';
 import { Download } from 'lucide-react';
-import { COPY, formatWib } from '@garis/core';
 import { DesktopShell } from '../components/DesktopShell';
 import { PageTransition, StaggerGrid, StaggerItem } from '../components/MotionPrimitives';
-import { SourceLine } from '../components/SourceLine';
+import { ROUTE_OPTIONS, useManager } from '../lib';
 
 export function ManifestPage() {
   const nav = useNavigate();
+  const manager = useManager();
+  const [error, setError] = useState<string | null>(null);
   const [routeId, setRouteId] = useState('mar-koto-baru');
   const [climbDate, setClimbDate] = useState('');
   const [rows, setRows] = useState<any[]>([]);
 
   useEffect(() => {
+    setError(null);
     fetch(`/api/manager/manifest?route_id=${routeId}&date=${climbDate}`, { credentials: 'include' })
-      .then((r) => {
+      .then(async (r) => {
         if (r.status === 401) {
           nav('/konsol/masuk');
-          return null;
+          return;
         }
-        return r.json();
+        const d = await r.json();
+        setRows(d.rows ?? []);
+        if (!r.ok) setError(d.error?.message ?? 'Manifest tidak bisa dimuat.');
       })
-      .then((d) => {
-        if (d) setRows(d.rows ?? []);
-      });
+      .catch(() => setError('Tidak ada koneksi.'));
   }, [routeId, climbDate]);
 
   return (
-    <DesktopShell>
+    <DesktopShell manager={manager}>
       <PageTransition>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 18, flexWrap: 'wrap', gap: 12 }}>
           <div>
@@ -40,10 +43,9 @@ export function ManifestPage() {
                 value={routeId}
                 onChange={(e) => setRouteId(e.target.value)}
               >
-                <option value="mar-koto-baru">Jalur Koto Baru (Marapi)</option>
-                <option value="rin-sembalun">Jalur Sembalun (Rinjani)</option>
-                <option value="smr-ranu-pani">Jalur Ranu Pani (Semeru)</option>
-                <option value="ije-paltuding">Jalur Paltuding (Ijen)</option>
+                {ROUTE_OPTIONS.map((r) => (
+                  <option key={r.id} value={r.id}>{r.label}</option>
+                ))}
               </select>
               <input
                 type="date"
@@ -82,7 +84,7 @@ export function ManifestPage() {
 
         <div className="card" style={{ padding: 0, overflowX: 'auto' }}>
           {rows.length === 0 ? (
-            <div style={{ padding: 32, textAlign: 'center' }} className="t-cap">Belum ada pemesanan untuk tanggal ini.</div>
+            <div style={{ padding: 32, textAlign: 'center' }} className="t-cap">{error ?? 'Belum ada pemesanan untuk tanggal ini.'}</div>
           ) : (
             <table className="garis-table">
               <thead>
@@ -98,16 +100,16 @@ export function ManifestPage() {
               <tbody>
                 {rows.map((r) => (
                   <tr key={r.id}>
-                    <td className="mono">{r.external_id}</td>
-                    <td>{r.party_size} org · {r.climb_date}</td>
-                    <td>{r.permit_at_booking ?? '-'}</td>
-                    <td>{r.permit_now ?? '-'}</td>
-                    <td>
-                      <span className={`pill ${r.ticket_status === 'recall_required' ? 'pill-peach' : 'pill-blue'}`}>
-                        {r.ticket_status === 'recall_required' ? 'Perlu baca ulang' : 'Berlaku'}
+                    <td data-label="ID pemesanan" className="mono">{r.external_id}</td>
+                    <td data-label="Pendaki">{r.party_size} org · {r.climb_date}</td>
+                    <td data-label="Izin saat pesan">{r.permit_at_booking ?? '-'}</td>
+                    <td data-label="Izin sekarang">{r.permit_now ?? '-'}</td>
+                    <td data-label="Status">
+                      <span className={`pill ${r.ticket_status === 'valid' ? 'pill-blue' : 'pill-peach'}`}>
+                        {COPY.ticketStatusLabels[r.ticket_status as keyof typeof COPY.ticketStatusLabels] ?? '-'}
                       </span>
                     </td>
-                    <td className="t-cap">{r.reread_response ?? '-'}</td>
+                    <td data-label="Baca ulang" className="t-cap">{r.reread_response === 'accept' ? 'Diterima' : r.reread_response === 'cancel' ? 'Minta batal' : '-'}</td>
                   </tr>
                 ))}
               </tbody>
@@ -115,7 +117,6 @@ export function ManifestPage() {
           )}
         </div>
 
-        <SourceLine text={COPY.sourceLine(formatWib(new Date()))} />
       </PageTransition>
     </DesktopShell>
   );

@@ -33,6 +33,7 @@ function AnimatedRoutes() {
         <Route path="/status/:route" element={<PublicStatusPage />} />
         <Route path="/baca-ulang/:token" element={<RereadPage />} />
         <Route path="/riwayat/:code" element={<HistoryPage />} />
+        <Route path="*" element={<Navigate to="/konsol" replace />} />
       </Routes>
     </AnimatePresence>
   );
@@ -40,7 +41,7 @@ function AnimatedRoutes() {
 
 export function App() {
   return (
-    <MotionConfig reducedMotion="never">
+    <MotionConfig reducedMotion="user">
       <BrowserRouter>
         <AnimatedRoutes />
       </BrowserRouter>

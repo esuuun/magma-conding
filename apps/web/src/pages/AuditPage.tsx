@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Download, ShieldCheck } from 'lucide-react';
-import { COPY, formatWib } from '@garis/core';
+import { formatWib } from '@garis/core';
 import { DesktopShell } from '../components/DesktopShell';
 import { Banner } from '../components/Feedback';
 import { PageTransition } from '../components/MotionPrimitives';
-import { SourceLine } from '../components/SourceLine';
+import { useManager } from '../lib';
 
 export function AuditPage() {
   const nav = useNavigate();
+  const manager = useManager();
   const [data, setData] = useState<any | null>(null);
 
   async function verify() {
@@ -24,18 +25,19 @@ export function AuditPage() {
     verify();
   }, []);
 
-  const valid = data?.chains?.manager_acks?.valid ?? true;
-  const total = data?.chains?.manager_acks?.total ?? 0;
+  const chains: Array<{ valid: boolean; total: number }> = Object.values(data?.chains ?? {});
+  const valid = chains.every((c) => c.valid);
+  const total = chains.reduce((sum, c) => sum + c.total, 0);
 
   return (
-    <DesktopShell>
+    <DesktopShell manager={manager}>
       <PageTransition>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18, flexWrap: 'wrap', gap: 10 }}>
           <div>
             <h1 className="t-h1">Catatan audit</h1>
             <p className="t-cap" style={{ marginTop: 4 }}>Tidak bisa diubah atau dihapus.</p>
           </div>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <a className="btn-pill btn-secondary" href="/api/manager/audit/export.csv"><Download size={16} /> Unduh CSV</a>
             <button className="btn-pill btn-primary" onClick={verify}><ShieldCheck size={16} /> Periksa keutuhan</button>
           </div>
@@ -44,7 +46,7 @@ export function AuditPage() {
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 14, marginBottom: 18 }}>
           <Banner
             tone={valid ? 'blue' : 'peach'}
-            title={valid ? `${total} catatan utuh` : 'Rantai hash terputus'}
+            title={!data ? 'Memeriksa...' : valid ? `${total} catatan utuh` : 'Rantai hash terputus'}
             subtitle={`Diperiksa ${formatWib(new Date())}`}
           />
           <Banner
@@ -56,6 +58,7 @@ export function AuditPage() {
         </div>
 
         <div className="card" style={{ padding: 0, overflowX: 'auto' }}>
+          {data && (data.acks ?? []).length === 0 && <div style={{ padding: 32, textAlign: 'center' }} className="t-cap">Belum ada keputusan yang ditandatangani.</div>}
           <table className="garis-table">
             <thead>
               <tr>
@@ -69,18 +72,17 @@ export function AuditPage() {
             <tbody>
               {(data?.acks ?? []).map((a: any) => (
                 <tr key={a.id}>
-                  <td>{formatWib(a.signed_at)}</td>
-                  <td><span className="pill pill-blue">{a.decision}</span></td>
-                  <td>{a.route_id}</td>
-                  <td className="t-cap">{a.manager_name}{a.reason ? ` · "${a.reason}"` : ''}</td>
-                  <td className="mono t-cap">{a.hash.slice(0, 4)}..{a.hash.slice(-4)}</td>
+                  <td data-label="Waktu">{formatWib(a.signed_at)}</td>
+                  <td data-label="Jenis"><span className="pill pill-blue">{{ keep: 'Setujui batas', earlier: 'Batasi lebih awal', close: 'Tutup jalur', override: 'Lewati batas' }[a.decision as string] ?? a.decision}</span></td>
+                  <td data-label="Jalur">{a.route_id}</td>
+                  <td data-label="Isi" className="t-cap">{a.manager_name}{a.reason ? ` · "${a.reason}"` : ''}</td>
+                  <td data-label="Hash" className="mono t-cap">{a.hash.slice(0, 4)}..{a.hash.slice(-4)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
 
-        <SourceLine text={COPY.sourceLine(formatWib(new Date()))} />
       </PageTransition>
     </DesktopShell>
   );

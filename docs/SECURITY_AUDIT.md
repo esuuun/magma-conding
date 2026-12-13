@@ -1,21 +1,21 @@
-# Laporan Audit Keamanan & Dependensi (§7.1 & §7.2)
+# Catatan Keamanan (Ketentuan Teknis §7.1 dan §7.2)
 
-## 1. Kontrol Keamanan (§7.1)
-- Kredensial MAGMA (`MAGMA_APP_ID`, `MAGMA_SECRET_KEY`) hanya disimpan di `.env` (diabaikan oleh `.gitignore`), tidak pernah masuk ke kode sumber atau sisi klien.
-- Seluruh endpoint pengelola (`/api/governance/bukti-baca`, `/api/governance/recall/replay-marapi`) dilindungi JWT (`requireManagerAuth`) dan validasi input **Zod**.
-- Payload JSON dibatasi `100kb` + `helmet` + `express-rate-limit`.
+## Kontrol yang diterapkan
 
-## 2. Hasil `npm audit --omit=dev`
-```text
-# npm audit report
+- Kredensial dan token MAGMA hanya ada di server (`.env` atau variabel lingkungan). Tidak pernah dikirim ke browser. Token yang disimpan dienkripsi AES-256-GCM.
+- Login MAGMA dibatasi satu kali per 61 menit, dengan satu login berjalan pada satu waktu.
+- Sesi pengelola memakai cookie JWT dan token CSRF. Percobaan login dibatasi per IP.
+- Pengelola hanya bisa mengakses jalur yang ditugaskan.
+- API mitra memakai kunci API. Webhook bertanda tangan HMAC-SHA256.
+- Input divalidasi dengan Zod, ukuran body dibatasi 100 KB, header diatur Helmet, CORS memakai daftar izin.
+- Parameter proxy WMS dibatasi daftar izin.
+- Log keputusan berantai SHA-256 dan bisa diperiksa keutuhannya.
 
-zod  <4.6.6
-Severity: high
-Zod can exhaust memory while validating oversized constrained collections - https://github.com/advisories/GHSA-mrhx-c7xc-m3w5
-fix available via `npm audit fix --force`
-Will install zod@4.6.7, which is a breaking change
-node_modules/zod
+## Pemindaian dependensi
 
-1 high severity vulnerability
-```
-*Mitigasi:* Ukuran body request dibatasi ketat `express.json({ limit: '100kb' })` dan seluruh skema Zod pada GARIS v2 hanya memvalidasi objek/string berukuran kecil tanpa koleksi tak terbatas.
+`npm audit` (termasuk dependensi dev): 0 temuan. Lihat [dependency-audit.txt](dependency-audit.txt).
+
+## Catatan yang masih berlaku
+
+- Kata sandi akun contoh pernah ada di riwayat git. Ganti lewat `DEMO_MANAGER_PASSWORD` di server yang sudah dideploy.
+- Di Vercel, pembatas laju dan basis data berlaku per instance.

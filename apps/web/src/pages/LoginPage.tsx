@@ -7,8 +7,8 @@ import { SPRING_SMOOTH } from '../components/MotionPrimitives';
 
 export function LoginPage() {
   const nav = useNavigate();
-  const [email, setEmail] = useState('rina.lestari@bksda.example');
-  const [password, setPassword] = useState('CondingGaris2026!');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [showPw, setShowPw] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -39,7 +39,7 @@ export function LoginPage() {
   }
 
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', minHeight: '100vh', padding: 16, gap: 24 }}>
+    <div className="login-grid">
       <motion.div
         initial={{ opacity: 0, x: -16 }}
         animate={{ opacity: 1, x: 0 }}
@@ -79,7 +79,7 @@ export function LoginPage() {
 
           <div>
             <label className="t-cap" style={{ display: 'block', marginBottom: 6 }}>Email</label>
-            <input className={`input-field ${error ? 'error' : ''}`} type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+            <input className={`input-field ${error ? 'error' : ''}`} type="email" autoComplete="username" placeholder="rina.lestari@bksda.example" value={email} onChange={(e) => setEmail(e.target.value)} required />
           </div>
 
           <div>
@@ -88,6 +88,7 @@ export function LoginPage() {
               <input
                 className={`input-field ${error ? 'error' : ''}`}
                 type={showPw ? 'text' : 'password'}
+                autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 style={{ paddingRight: 42 }}
@@ -111,7 +112,7 @@ export function LoginPage() {
           </button>
 
           <p className="t-cap" style={{ textAlign: 'center', marginTop: 4 }}>
-            Sumber data MAGMA Indonesia, PVMBG.
+            Akun contoh untuk penilaian: kata sandi ada di catatan pengumpulan. Sumber data MAGMA Indonesia, PVMBG.
           </p>
         </motion.form>
       </div>

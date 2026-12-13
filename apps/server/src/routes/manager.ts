@@ -1,15 +1,47 @@
-import { Router } from 'express';
+import { Router, Response } from 'express';
 import bcrypt from 'bcryptjs';
-import { buildBomCsv, COPY, managerAckSchema, managerLoginSchema } from '@garis/core';
+import rateLimit from 'express-rate-limit';
+import { buildBomCsv, COPY, managerAckSchema, managerLoginSchema, todayWib } from '@garis/core';
+import { config } from '../config.js';
 import { db } from '../db/database.js';
 import { issueManagerCookies, ManagerRequest, requireManagerAuth } from '../middleware/managerAuth.js';
-import { ConflictError, signBuktiBaca, verifyAllAuditChains } from '../services/governanceService.js';
-import { generateSarManifestCsv, runMarapiReplay } from '../services/recallService.js';
+import { ConflictError, DecisionError, signBuktiBaca, verifyAllAuditChains } from '../services/governanceService.js';
+import { currentAck, currentLimit, currentVersion, getPost } from '../services/permitService.js';
+import { generateSarManifestCsv, manifestRows, runMarapiReplay } from '../services/recallService.js';
 import { runLayer1ChecksForVersion } from '../services/workerEngine.js';
 
 export const managerRouter = Router();
 
-managerRouter.post('/login', (req, res) => {
+const MAX_FAILED_LOGINS = 5;
+const LOCK_MS = 15 * 60 * 1000;
+
+const loginLimiter = rateLimit({
+  windowMs: LOCK_MS,
+  max: 30,
+  skipSuccessfulRequests: true,
+  handler: (_req, res) => {
+    res.status(429).json({ error: { code: 'RATE_LIMITED', message: COPY.errors.loginLocked('15:00') } });
+  },
+});
+
+function allowedRoutes(managerId: string): string[] {
+  const row = db.prepare('SELECT routes FROM managers WHERE id = ?').get(managerId) as { routes: string } | undefined;
+  return row ? (JSON.parse(row.routes) as string[]) : [];
+}
+
+/** A manager only sees and signs the routes assigned to them. */
+function assertRouteAccess(req: ManagerRequest, res: Response, routeId: string): boolean {
+  if (allowedRoutes(req.manager!.id).includes(routeId)) return true;
+  res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Jalur ini bukan kelolaanmu.' } });
+  return false;
+}
+
+const manifestQuery = (query: Record<string, unknown>) => ({
+  routeId: String(query.route_id ?? 'mar-koto-baru'),
+  climbDate: /^\d{4}-\d{2}-\d{2}$/.test(String(query.date ?? '')) ? String(query.date) : '',
+});
+
+managerRouter.post('/login', loginLimiter, (req, res) => {
   const parsed = managerLoginSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: { code: 'VALIDATION', message: COPY.errors.loginInvalid } });
@@ -31,25 +63,21 @@ managerRouter.post('/login', (req, res) => {
   if (!mgr || !bcrypt.compareSync(parsed.data.password, mgr.password_hash)) {
     if (mgr) {
       const fails = Number(mgr.failed_attempts ?? 0) + 1;
-      const lockedUntil = fails >= 5 ? new Date(Date.now() + 15 * 60 * 1000).toISOString() : null;
-      db.prepare('UPDATE managers SET failed_attempts = ?, locked_until = ? WHERE id = ?').run(fails, lockedUntil, mgr.id);
+      const lockedUntil = fails >= MAX_FAILED_LOGINS ? new Date(Date.now() + LOCK_MS).toISOString() : null;
+      db.prepare('UPDATE managers SET failed_attempts = ?, locked_until = ? WHERE id = ?').run(
+        lockedUntil ? 0 : fails,
+        lockedUntil,
+        mgr.id
+      );
     }
     res.status(401).json({ error: { code: 'UNAUTHORIZED', message: COPY.errors.loginInvalid } });
     return;
   }
 
   db.prepare('UPDATE managers SET failed_attempts = 0, locked_until = NULL WHERE id = ?').run(mgr.id);
-  const csrf = issueManagerCookies(res, {
-    id: mgr.id,
-    name: mgr.name,
-    role: mgr.role,
-    email: mgr.email,
-  });
-
-  res.json({
-    manager: { id: mgr.id, name: mgr.name, role: mgr.role, email: mgr.email },
-    csrfToken: csrf,
-  });
+  const manager = { id: mgr.id, name: mgr.name, role: mgr.role, email: mgr.email };
+  const csrf = issueManagerCookies(res, manager);
+  res.json({ manager, csrfToken: csrf });
 });
 
 managerRouter.post('/logout', (_req, res) => {
@@ -63,22 +91,22 @@ managerRouter.get('/me', requireManagerAuth, (req: ManagerRequest, res) => {
   res.json({ manager: req.manager, csrfToken: req.cookies?.garis_csrf ?? '' });
 });
 
-managerRouter.get('/routes', requireManagerAuth, (_req, res) => {
-  const routes = db.prepare('SELECT * FROM routes WHERE is_archive_only = 0').all() as Array<Record<string, any>>;
+managerRouter.get('/routes', requireManagerAuth, (req: ManagerRequest, res) => {
+  const allowed = new Set(allowedRoutes(req.manager!.id));
+  const routes = (db.prepare('SELECT * FROM routes WHERE is_archive_only = 0').all() as Array<Record<string, any>>).filter(
+    (r) => allowed.has(r.id)
+  );
+
   const enriched = routes.map((r) => {
     const volcano = db.prepare('SELECT * FROM volcanoes WHERE code = ?').get(r.volcano_code) as Record<string, any>;
-    const ver = db
-      .prepare('SELECT * FROM rec_versions WHERE volcano_code = ? AND is_archive = 0 ORDER BY created_at DESC LIMIT 1')
-      .get(r.volcano_code) as Record<string, any> | undefined;
-    const limitRow = ver
-      ? (db.prepare('SELECT * FROM route_limits WHERE route_id = ? AND version_id = ? ORDER BY computed_at DESC LIMIT 1').get(r.id, ver.id) as Record<string, any> | undefined)
-      : undefined;
-    const ack = ver
-      ? (db.prepare('SELECT * FROM manager_acks WHERE route_id = ? AND version_id = ? ORDER BY rowid DESC LIMIT 1').get(r.id, ver.id) as Record<string, any> | undefined)
-      : undefined;
-    const limitPost = (ack?.permit_post_id ?? limitRow?.limit_post_id)
-      ? (db.prepare('SELECT name FROM posts WHERE id = ?').get(ack?.permit_post_id ?? limitRow?.limit_post_id) as { name: string } | undefined)
-      : undefined;
+    const ver = currentVersion(r.volcano_code);
+    const limitRow = ver ? currentLimit(r.id, ver.id) : undefined;
+    const ack = ver ? currentAck(r.id, ver.id) : undefined;
+    const { total } = db
+      .prepare('SELECT COALESCE(SUM(party_size), 0) as total FROM bookings WHERE route_id = ? AND climb_date = ?')
+      .get(r.id, todayWib()) as { total: number };
+    const isStale =
+      !volcano.last_var_at || (Date.now() - Date.parse(volcano.last_var_at)) / 1000 > config.STALE_AFTER_S;
 
     return {
       ...r,
@@ -86,65 +114,67 @@ managerRouter.get('/routes', requireManagerAuth, (_req, res) => {
       version: ver ?? null,
       limit: limitRow ?? null,
       ack: ack ?? null,
-      limit_post_name: limitPost?.name ?? null,
+      limit_post_name: getPost(ack ? ack.permit_post_id : limitRow?.limit_post_id)?.name ?? null,
       needs_ack: Boolean(ver && !ack),
+      today_climbers: total,
+      is_stale: isStale,
     };
   });
 
-  const apiCallsToday = (
-    db.prepare("SELECT COUNT(*) as cnt FROM magma_fetch_log WHERE date(fetched_at) = date('now')").get() as { cnt: number }
-  ).cnt;
+  const { cnt } = db
+    .prepare("SELECT COUNT(*) as cnt FROM magma_fetch_log WHERE date(fetched_at) = date('now') AND endpoint LIKE '/api/v2/%'")
+    .get() as { cnt: number };
 
-  res.json({ routes: enriched, apiCallsToday });
+  res.json({ routes: enriched, apiCallsToday: cnt });
 });
 
-managerRouter.get('/routes/:id', requireManagerAuth, (req, res) => {
+managerRouter.get('/routes/:id', requireManagerAuth, (req: ManagerRequest, res) => {
   const routeId = String(req.params.id);
   const route = db.prepare('SELECT * FROM routes WHERE id = ?').get(routeId) as Record<string, any> | undefined;
   if (!route) {
     res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Jalur tidak ditemukan.' } });
     return;
   }
+  if (!assertRouteAccess(req, res, routeId)) return;
 
   const volcano = db.prepare('SELECT * FROM volcanoes WHERE code = ?').get(route.volcano_code) as Record<string, any>;
-  const ver = db
-    .prepare('SELECT * FROM rec_versions WHERE volcano_code = ? AND is_archive = 0 ORDER BY created_at DESC LIMIT 1')
-    .get(route.volcano_code) as Record<string, any> | undefined;
+  const ver = currentVersion(route.volcano_code);
   const posts = db.prepare('SELECT * FROM posts WHERE route_id = ? ORDER BY seq ASC').all(routeId) as Array<Record<string, any>>;
   const checks = ver
     ? (db.prepare('SELECT * FROM post_checks WHERE version_id = ?').all(ver.id) as Array<Record<string, any>>)
     : [];
-  const limitRow = ver
-    ? (db.prepare('SELECT * FROM route_limits WHERE route_id = ? AND version_id = ? ORDER BY computed_at DESC LIMIT 1').get(routeId, ver.id) as Record<string, any> | undefined)
-    : undefined;
-  const ack = ver
-    ? (db.prepare('SELECT * FROM manager_acks WHERE route_id = ? AND version_id = ? ORDER BY rowid DESC LIMIT 1').get(routeId, ver.id) as Record<string, any> | undefined)
-    : undefined;
   const cctv = db
     .prepare('SELECT * FROM cctv_frames WHERE volcano_code = ? ORDER BY captured_at DESC LIMIT 1')
     .get(route.volcano_code) as Record<string, any> | undefined;
 
-  res.json({ route, volcano, version: ver ?? null, posts, checks, limit: limitRow ?? null, ack: ack ?? null, cctv: cctv ?? null });
+  res.json({
+    route,
+    volcano,
+    version: ver ?? null,
+    posts,
+    checks,
+    limit: ver ? currentLimit(routeId, ver.id) ?? null : null,
+    ack: ver ? currentAck(routeId, ver.id) ?? null : null,
+    cctv: cctv ?? null,
+  });
 });
 
-managerRouter.post('/acks', requireManagerAuth, (req: ManagerRequest, res) => {
+managerRouter.post('/acks', requireManagerAuth, async (req: ManagerRequest, res, next) => {
   const parsed = managerAckSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: { code: 'VALIDATION', message: parsed.error.issues[0]?.message ?? 'Input tidak valid.' } });
     return;
   }
+  if (!assertRouteAccess(req, res, parsed.data.route_id)) return;
 
   try {
-    const ack = signBuktiBaca({
+    const ack = await signBuktiBaca({
       routeId: parsed.data.route_id,
       versionId: parsed.data.version_id,
-      limitId: parsed.data.limit_id,
       loadedAckId: parsed.data.loaded_ack_id,
       decision: parsed.data.decision,
       permitPostId: parsed.data.permit_post_id,
       reason: parsed.data.reason,
-      confirmCount: parsed.data.confirm_count,
-      isPublic: parsed.data.is_public,
       managerId: req.manager!.id,
       managerName: req.manager!.name,
     });
@@ -154,38 +184,44 @@ managerRouter.post('/acks', requireManagerAuth, (req: ManagerRequest, res) => {
       res.status(409).json({ error: { code: err.code, message: err.message, detail: err.extra } });
       return;
     }
-    throw err;
+    if (err instanceof DecisionError) {
+      res.status(400).json({ error: { code: 'VALIDATION', message: err.message } });
+      return;
+    }
+    next(err);
   }
 });
 
-managerRouter.post('/routes/:id/recheck', requireManagerAuth, async (req, res) => {
-  const route = db.prepare('SELECT * FROM routes WHERE id = ?').get(String(req.params.id)) as Record<string, any> | undefined;
-  if (!route) {
-    res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Jalur tidak ditemukan.' } });
-    return;
+managerRouter.post('/routes/:id/recheck', requireManagerAuth, async (req: ManagerRequest, res, next) => {
+  const routeId = String(req.params.id);
+  if (!assertRouteAccess(req, res, routeId)) return;
+  try {
+    const route = db.prepare('SELECT * FROM routes WHERE id = ?').get(routeId) as Record<string, any>;
+    const volcano = db.prepare('SELECT * FROM volcanoes WHERE code = ?').get(route.volcano_code) as Record<string, any>;
+    const ver = currentVersion(route.volcano_code);
+    if (ver) await runLayer1ChecksForVersion(ver.id, volcano.code, volcano.name);
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
   }
-  const volcano = db.prepare('SELECT * FROM volcanoes WHERE code = ?').get(route.volcano_code) as Record<string, any>;
-  const ver = db
-    .prepare('SELECT id FROM rec_versions WHERE volcano_code = ? AND is_archive = 0 ORDER BY created_at DESC LIMIT 1')
-    .get(route.volcano_code) as { id: string } | undefined;
-
-  if (ver) {
-    await runLayer1ChecksForVersion(ver.id, volcano.code, volcano.name);
-  }
-  res.json({ ok: true });
 });
 
-managerRouter.get('/audit/verify', requireManagerAuth, (_req, res) => {
-  const chains = verifyAllAuditChains();
-  const acks = db.prepare('SELECT * FROM manager_acks ORDER BY rowid DESC LIMIT 100').all();
-  const failedWebhooks = (
-    db.prepare('SELECT COUNT(*) as cnt FROM webhook_deliveries WHERE http_status >= 400').get() as { cnt: number }
-  ).cnt;
-  res.json({ chains, acks, failedWebhooks });
+managerRouter.get('/audit/verify', requireManagerAuth, (req: ManagerRequest, res) => {
+  const allowed = new Set(allowedRoutes(req.manager!.id));
+  const acks = (db.prepare('SELECT * FROM manager_acks ORDER BY rowid DESC LIMIT 100').all() as Array<Record<string, any>>).filter(
+    (a) => allowed.has(a.route_id)
+  );
+  const { cnt } = db
+    .prepare('SELECT COUNT(*) as cnt FROM webhook_deliveries WHERE http_status < 200 OR http_status >= 300')
+    .get() as { cnt: number };
+  res.json({ chains: verifyAllAuditChains(), acks, failedWebhooks: cnt });
 });
 
-managerRouter.get('/audit/export.csv', requireManagerAuth, (_req, res) => {
-  const acks = db.prepare('SELECT * FROM manager_acks ORDER BY rowid DESC').all() as Array<Record<string, any>>;
+managerRouter.get('/audit/export.csv', requireManagerAuth, (req: ManagerRequest, res) => {
+  const allowed = new Set(allowedRoutes(req.manager!.id));
+  const acks = (db.prepare('SELECT * FROM manager_acks ORDER BY rowid DESC').all() as Array<Record<string, any>>).filter((a) =>
+    allowed.has(a.route_id)
+  );
   const csv = buildBomCsv(
     ['id', 'route_id', 'version_id', 'decision', 'permit_post_id', 'manager_name', 'reason', 'signed_at', 'hash'],
     acks.map((a) => [a.id, a.route_id, a.version_id, a.decision, a.permit_post_id ?? '-', a.manager_name, a.reason, a.signed_at, a.hash])
@@ -195,34 +231,26 @@ managerRouter.get('/audit/export.csv', requireManagerAuth, (_req, res) => {
   res.send(csv);
 });
 
-managerRouter.get('/manifest', requireManagerAuth, (req, res) => {
-  const routeId = String(req.query.route_id ?? 'mar-koto-baru');
-  const climbDate = String(req.query.date ?? '');
-  const rows = db
-    .prepare(
-      `SELECT b.id, b.external_id, b.climb_date, b.party_size, b.is_sample,
-              (SELECT p.name FROM booking_permits bp JOIN posts p ON p.id = bp.permit_post_id WHERE bp.booking_id = b.id ORDER BY bp.rowid ASC LIMIT 1) as permit_at_booking,
-              (SELECT p.name FROM booking_permits bp JOIN posts p ON p.id = bp.permit_post_id WHERE bp.booking_id = b.id ORDER BY bp.rowid DESC LIMIT 1) as permit_now,
-              (SELECT bp.status FROM booking_permits bp WHERE bp.booking_id = b.id ORDER BY bp.rowid DESC LIMIT 1) as ticket_status,
-              (SELECT rr.response FROM reread_responses rr WHERE rr.booking_id = b.id ORDER BY rr.rowid DESC LIMIT 1) as reread_response
-       FROM bookings b
-       WHERE b.route_id = ? AND (? = '' OR b.climb_date = ?)
-       ORDER BY b.created_at DESC`
-    )
-    .all(routeId, climbDate, climbDate);
-  res.json({ rows });
+managerRouter.get('/manifest', requireManagerAuth, (req: ManagerRequest, res) => {
+  const { routeId, climbDate } = manifestQuery(req.query);
+  if (!assertRouteAccess(req, res, routeId)) return;
+  res.json({ rows: manifestRows(routeId, climbDate) });
 });
 
 managerRouter.get('/manifest.csv', requireManagerAuth, (req: ManagerRequest, res) => {
-  const routeId = String(req.query.route_id ?? 'mar-koto-baru');
-  const climbDate = String(req.query.date ?? '');
+  const { routeId, climbDate } = manifestQuery(req.query);
+  if (!assertRouteAccess(req, res, routeId)) return;
   const csv = generateSarManifestCsv(routeId, climbDate, req.manager!.id);
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="manifest-${routeId}.csv"`);
   res.send(csv);
 });
 
-managerRouter.post('/replay', requireManagerAuth, (_req, res) => {
-  const result = runMarapiReplay();
-  res.json(result);
+managerRouter.post('/replay', requireManagerAuth, async (req: ManagerRequest, res, next) => {
+  if (!assertRouteAccess(req, res, 'mar-koto-baru')) return;
+  try {
+    res.json(await runMarapiReplay());
+  } catch (err) {
+    next(err);
+  }
 });

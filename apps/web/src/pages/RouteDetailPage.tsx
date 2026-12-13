@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'motion/react';
-import { Bell, Check, ChevronLeft, Flag, Lock, RefreshCw, ShieldAlert } from 'lucide-react';
-import { COPY, formatDistanceKm, formatWib } from '@garis/core';
+import { Check, ChevronLeft, Flag, HelpCircle, Lock, RefreshCw, ShieldAlert, ShieldMinus } from 'lucide-react';
+import { COPY, formatDistanceKm, formatIssued, formatWib } from '@garis/core';
 import { CctvCard } from '../components/CctvCard';
 import { DesktopShell } from '../components/DesktopShell';
 import { Banner, Dialog, Snackbar } from '../components/Feedback';
@@ -10,23 +10,12 @@ import { CoachmarkPopover, ExpandablePanel, PageTransition, SPRING_SMOOTH } from
 import { RouteMap } from '../components/RouteMap';
 import { RouteStepper } from '../components/RouteStepper';
 import { SourceLine } from '../components/SourceLine';
-
-function shortLevelLabel(level?: number): string {
-  switch (level) {
-    case 4:
-      return 'Level IV · Awas';
-    case 3:
-      return 'Level III · Siaga';
-    case 2:
-      return 'Level II · Waspada';
-    default:
-      return 'Level I · Normal';
-  }
-}
+import { initials, levelLabel, useManager } from '../lib';
 
 export function RouteDetailPage() {
   const { id = 'mar-koto-baru' } = useParams();
   const nav = useNavigate();
+  const manager = useManager();
   const [data, setData] = useState<any | null>(null);
   const [editing, setEditing] = useState(false);
   const [decision, setDecision] = useState<'keep' | 'earlier' | 'close' | 'override'>('keep');
@@ -34,6 +23,8 @@ export function RouteDetailPage() {
   const [reason, setReason] = useState('');
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [snack, setSnack] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [showGaRek, setShowGaRek] = useState(true);
   const [showKrb, setShowKrb] = useState(false);
   const [coachStep, setCoachStep] = useState<number>(() => (localStorage.getItem('garis_coach_console') ? 0 : 1));
@@ -53,17 +44,30 @@ export function RouteDetailPage() {
       return;
     }
     const json = await res.json();
+    if (!res.ok) {
+      setLoadError(json?.error?.message ?? COPY.errors.generic);
+      return;
+    }
     setData(json);
     setEditing(!json.ack);
-    if (json.limit?.limit_post_id) setPermitPostId(json.limit.limit_post_id);
+    setPermitPostId('');
+    setDecision(json.limit?.limit_post_id ? 'keep' : 'close');
   }
 
   useEffect(() => {
-    load();
+    setData(null);
+    setLoadError(null);
+    load().catch(() => setLoadError('Tidak ada koneksi. Periksa jaringan lalu muat ulang.'));
   }, [id]);
 
   async function submitAck() {
     if (!data?.version || !data?.limit) return;
+    if ((decision === 'earlier' || decision === 'override') && !permitPostId) {
+      setConfirmOpen(false);
+      setSnack('Pilih dulu pos yang boleh dicapai.');
+      return;
+    }
+    setSaving(true);
     const csrf = localStorage.getItem('garis_csrf') ?? '';
     const res = await fetch('/api/manager/acks', {
       method: 'POST',
@@ -81,7 +85,8 @@ export function RouteDetailPage() {
         confirm_public: decision === 'override',
       }),
     });
-    const json = await res.json();
+    const json = await res.json().catch(() => null);
+    setSaving(false);
     setConfirmOpen(false);
     if (!res.ok) {
       setSnack(json?.error?.message ?? COPY.errors.generic);
@@ -95,7 +100,7 @@ export function RouteDetailPage() {
   if (!data) {
     return (
       <DesktopShell>
-        <div className="card">Memuat data jalur...</div>
+        <div className="card">{loadError ?? 'Memuat data jalur...'}</div>
       </DesktopShell>
     );
   }
@@ -106,31 +111,33 @@ export function RouteDetailPage() {
   const activeLimitPost = posts.find((p: any) => p.id === activeLimitId);
   const computedLimitPost = posts.find((p: any) => p.id === data.limit?.limit_post_id);
   const isOverride = data.ack?.decision === 'override';
-  const updatedTime = formatWib(data.version?.issued_at ?? new Date()).split(', ')[1] ?? '09.02 WIB';
+  const lastFetch: string | null = data.volcano.last_var_at;
+  const issuedLabel = data.version ? formatIssued(data.version.issued_at) : null;
+  const computedSeq: number | null = computedLimitPost?.seq ?? null;
+  const earlierPosts = posts.filter((p: any) => computedSeq !== null && p.seq < computedSeq);
+  const overridePosts = posts.filter((p: any) => computedSeq === null || p.seq > computedSeq);
+  const postChoices = decision === 'earlier' ? earlierPosts : overridePosts;
 
   const radioOptions = [
-    {
-      val: 'keep' as const,
-      title: `Batasi sampai ${computedLimitPost?.name ?? 'Pos Batas Izin'}`,
-      sub: 'Sesuai data PVMBG',
-      Icon: Flag,
-    },
+    ...(computedLimitPost
+      ? [{ val: 'keep' as const, title: `Batasi sampai ${computedLimitPost.name}`, sub: 'Sesuai data PVMBG', Icon: Flag }]
+      : []),
+    ...(earlierPosts.length > 0
+      ? [{ val: 'earlier' as const, title: 'Batasi lebih awal', sub: 'Perlu alasan', Icon: ShieldMinus }]
+      : []),
     {
       val: 'close' as const,
       title: COPY.managerDecision.close,
       sub: 'Perlu alasan',
       Icon: Lock,
     },
-    {
-      val: 'override' as const,
-      title: 'Buka melewati batas',
-      sub: 'Alasan tampil di e-tiket',
-      Icon: ShieldAlert,
-    },
+    ...(overridePosts.length > 0
+      ? [{ val: 'override' as const, title: 'Buka melewati batas', sub: 'Alasan tampil di e-tiket', Icon: ShieldAlert }]
+      : []),
   ];
 
   return (
-    <DesktopShell>
+    <DesktopShell manager={manager}>
       <PageTransition>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18, flexWrap: 'wrap', gap: 10 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
@@ -140,13 +147,13 @@ export function RouteDetailPage() {
               <div className="t-cap">{data.volcano.name}</div>
             </div>
           </div>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            <span className="pill pill-peach">{shortLevelLabel(data.volcano.level)}</span>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <span className="pill pill-peach">{levelLabel(data.volcano.level)}</span>
             <span className="pill pill-white" style={{ fontWeight: 500, color: 'var(--muted)' }}>
-              <RefreshCw size={13} /> Diperbarui {updatedTime.replace(' WIB', '')}
+              <RefreshCw size={13} /> {lastFetch ? `Diperbarui ${formatWib(lastFetch)}` : 'Belum terhubung MAGMA'}
             </span>
             <button type="button" className="icon-circle" aria-label="Panduan" onClick={() => setCoachStep(1)}>
-              <Bell size={17} />
+              <HelpCircle size={17} />
             </button>
           </div>
         </div>
@@ -159,9 +166,9 @@ export function RouteDetailPage() {
           />
         )}
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 340px', gap: 18 }}>
-          <div style={{ display: 'grid', gap: 16 }}>
-            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 250px', gap: 16 }}>
+        <div className="detail-layout">
+          <div className="detail-main">
+            <div className="detail-top">
               <motion.div
                 animate={{ backgroundColor: isOverride ? '#631B08' : '#E2480C' }}
                 transition={SPRING_SMOOTH}
@@ -179,7 +186,7 @@ export function RouteDetailPage() {
             </div>
 
             <div ref={mapCardRef} className={`card ${coachStep === 2 ? 'coach-spotlight' : ''}`}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
                 <span className="t-label">Peta jalur</span>
                 <div style={{ display: 'flex', gap: 6 }}>
                   <button
@@ -243,23 +250,28 @@ export function RouteDetailPage() {
               <div ref={recCardRef} className={`card ${coachStep === 1 ? 'coach-spotlight' : ''}`} style={{ background: 'var(--biru-pendamping)' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                   <span className="t-cap" style={{ color: 'var(--gelap)', fontWeight: 600 }}>Rekomendasi PVMBG</span>
-                  <span className="t-cap">{formatWib(data.version?.issued_at ?? new Date())}</span>
+                  <span className="t-cap">{issuedLabel}</span>
                 </div>
-                <p className="t-body">{data.version?.rec_text}</p>
+                <p className="t-body">{data.version?.rec_text ?? 'Belum ada rekomendasi dari MAGMA untuk gunung ini. Keputusan baru bisa ditandatangani setelah data masuk.'}</p>
               </div>
-              <SourceLine text={COPY.sourceLine(formatWib(data.version?.issued_at ?? new Date()))} />
+              <SourceLine text={COPY.sourceLine(issuedLabel ? `Diterbitkan ${issuedLabel}` : 'Belum ada data')} />
             </div>
           </div>
 
           <aside ref={buktiCardRef} className={`card ${coachStep === 3 ? 'coach-spotlight' : ''}`} style={{ alignSelf: 'start' }}>
-            {data.ack && !editing ? (
+            {!data.version || !data.limit ? (
+              <div style={{ display: 'grid', gap: 8 }}>
+                <h3 className="t-h2">Bukti Baca</h3>
+                <p className="t-cap">Menunggu rekomendasi terbaru dari MAGMA. Belum ada yang perlu ditandatangani.</p>
+              </div>
+            ) : data.ack && !editing ? (
               <div style={{ display: 'grid', gap: 14 }}>
                 <div style={{ width: 42, height: 42, borderRadius: 9999, background: 'var(--biru-pendamping)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                   <Check size={20} />
                 </div>
                 <h3 className="t-h2">Bukti Baca aktif</h3>
                 <div style={{ background: 'var(--kanvas)', borderRadius: 16, padding: 14, display: 'grid', gap: 6, fontSize: 13.5 }}>
-                  <div><strong>Keputusan:</strong> Sampai {activeLimitPost?.name ?? data.ack.decision}</div>
+                  <div><strong>Keputusan:</strong> {data.ack.decision === 'close' ? 'Jalur ditutup' : `Sampai ${activeLimitPost?.name ?? '-'}`}</div>
                   <div className="t-cap">Ditandatangani: {data.ack.manager_name}, {formatWib(data.ack.signed_at)}</div>
                   <div className="mono t-cap">Kode catatan: #{data.ack.hash.slice(0, 8)}</div>
                 </div>
@@ -281,8 +293,8 @@ export function RouteDetailPage() {
                         role="radio"
                         aria-checked={selected}
                         tabIndex={0}
-                        onClick={() => setDecision(val)}
-                        onKeyDown={(e) => e.key === 'Enter' && setDecision(val)}
+                        onClick={() => { setDecision(val); setPermitPostId(''); }}
+                        onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), setDecision(val), setPermitPostId(''))}
                         style={{
                           display: 'flex',
                           alignItems: 'center',
@@ -330,11 +342,12 @@ export function RouteDetailPage() {
                     );
                   })}
 
-                  <ExpandablePanel open={decision === 'override'}>
+                  <ExpandablePanel open={decision === 'override' || decision === 'earlier'}>
                     <div style={{ paddingTop: 4 }}>
-                      <label className="t-cap" style={{ display: 'block', marginBottom: 4 }}>Dibuka sampai</label>
+                      <label className="t-cap" style={{ display: 'block', marginBottom: 4 }}>{decision === 'earlier' ? 'Dibatasi sampai' : 'Dibuka sampai'}</label>
                       <select className="input-field" value={permitPostId} onChange={(e) => setPermitPostId(e.target.value)}>
-                        {posts.map((p: any) => (
+                        <option value="">Pilih pos</option>
+                        {postChoices.map((p: any) => (
                           <option key={p.id} value={p.id}>{p.name} ({formatDistanceKm(p.crater_km)})</option>
                         ))}
                       </select>
@@ -355,16 +368,17 @@ export function RouteDetailPage() {
 
                   <button
                     className={`btn-pill ${decision === 'override' || decision === 'close' ? 'btn-peringatan' : 'btn-primary'}`}
+                    disabled={saving}
                     onClick={() => (decision === 'override' ? setConfirmOpen(true) : submitAck())}
                   >
-                    Tanda tangani
+                    {saving ? 'Menyimpan...' : 'Tanda tangani'}
                   </button>
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, paddingTop: 4 }}>
                     <span style={{ width: 24, height: 24, borderRadius: 9999, background: 'var(--oranye-muda)', fontSize: 10, fontWeight: 700, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
-                      RL
+                      {initials(manager?.name)}
                     </span>
-                    <span className="t-cap" style={{ fontSize: 12 }}>Tercatat atas nama Rina Lestari</span>
+                    <span className="t-cap" style={{ fontSize: 12 }}>Tercatat atas nama {manager?.name ?? '...'}</span>
                   </div>
                 </div>
               </div>

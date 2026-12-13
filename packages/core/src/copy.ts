@@ -1,6 +1,6 @@
 export const COPY = {
-  sourceLine: (issuedOrUpdatedWib: string) =>
-    `Sumber: MAGMA Indonesia, PVMBG. Diterbitkan ${issuedOrUpdatedWib}. GARIS bukan kanal peringatan resmi PVMBG.`,
+  sourceLine: (timeLabel: string) =>
+    `MAGMA Indonesia, PVMBG · ${timeLabel} · Bukan kanal peringatan resmi PVMBG`,
   disclaimer: 'GARIS bukan kanal peringatan resmi PVMBG.',
   permitScope: (posName: string) => `Izin sampai ${posName}. Bagian setelahnya tidak termasuk izin.`,
   permitPay: (posName: string) => `Lanjut bayar, izin sampai ${posName}`,
