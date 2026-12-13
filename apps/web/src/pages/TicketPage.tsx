@@ -7,7 +7,7 @@ import { Snackbar } from '../components/Feedback';
 import { HikerShell, Notice, TicketFact } from '../components/HikerShell';
 import { SourceLine } from '../components/SourceLine';
 import { OFFLINE_CACHE } from '../offline';
-import { fetchJson, formatClockWib, formatLongDate, formatShortDate, recallJson, rememberJson, shortLevel, useOnline } from '../lib';
+import { fetchJson, formatClockWib, formatLongDate, formatShortDate, recallJson, rememberJson, shortLevel, useLiveRefresh, useOnline } from '../lib';
 
 /** E-ticket M-04 with its states: perlu baca ulang, melewati batas, tidak ditemukan, bukan hari ini, offline, pembatalan. */
 export function TicketPage() {
@@ -41,6 +41,20 @@ export function TicketPage() {
         } else setError(err.message);
       });
   }, [kode]);
+
+  // A recall can land while the ticket is open: re-check quietly. A failed re-check keeps what is shown.
+  useLiveRefresh(() => {
+    if (notFound) return;
+    const cacheKey = `tiket:${kode.toUpperCase()}`;
+    fetchJson(`/api/public/tiket/${kode}`)
+      .then((d) => {
+        setTicket(d);
+        setSavedAt(null);
+        setError(null);
+        rememberJson(cacheKey, d);
+      })
+      .catch(() => {});
+  });
 
   useEffect(() => {
     if (!snack) return;

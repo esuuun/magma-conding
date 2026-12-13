@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { Flag, Plus, WifiOff } from 'lucide-react';
 import { HikerShell, Notice } from '../components/HikerShell';
 import { StaggerGrid, StaggerItem } from '../components/MotionPrimitives';
-import { fetchJson, formatClockWib, formatShortDate, myTicketCodes, recallJson, rememberJson } from '../lib';
+import { fetchJson, formatClockWib, formatShortDate, myTicketCodes, recallJson, rememberJson, useLiveRefresh } from '../lib';
 
 interface Order {
   code: string;
@@ -15,6 +15,10 @@ interface Order {
 export function MyOrdersPage() {
   const [orders, setOrders] = useState<Order[] | null>(null);
   const [isSample, setIsSample] = useState(false);
+
+  const [tick, setTick] = useState(0);
+  // Re-check while the list stays open, so a recall moves its order to the top without a reload
+  useLiveRefresh(() => setTick((t) => t + 1));
 
   useEffect(() => {
     let cancelled = false;
@@ -51,7 +55,7 @@ export function MyOrdersPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [tick]);
 
   const offlineAt = orders?.find((o) => o.savedAt)?.savedAt;
 

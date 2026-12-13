@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { formatWib } from '@garis/core';
 
@@ -166,4 +166,27 @@ export function formatDayTimeWib(iso?: string | null): string {
   const d = new Date(iso);
   const day = d.toLocaleDateString('id-ID', { timeZone: 'Asia/Jakarta', day: 'numeric', month: 'short' }).replace('.', '');
   return `${day}, ${formatClockWib(iso)}`;
+}
+
+/**
+ * Re-runs `refresh` while the page stays open: every `intervalMs` when the tab is visible,
+ * and right away when the hiker returns to the tab. A ticket left open on the phone must
+ * show a recall without a manual reload.
+ */
+export function useLiveRefresh(refresh: () => void, intervalMs = 30_000) {
+  const latest = useRef(refresh);
+  latest.current = refresh;
+  useEffect(() => {
+    const run = () => {
+      if (document.visibilityState === 'visible') latest.current();
+    };
+    const timer = setInterval(run, intervalMs);
+    document.addEventListener('visibilitychange', run);
+    window.addEventListener('focus', run);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', run);
+      window.removeEventListener('focus', run);
+    };
+  }, [intervalMs]);
 }
