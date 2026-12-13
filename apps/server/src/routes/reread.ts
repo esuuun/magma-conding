@@ -45,9 +45,19 @@ rereadRouter.get('/:token', (req, res) => {
   const route = db.prepare('SELECT * FROM routes WHERE id = ?').get(booking.route_id) as Record<string, any>;
   const permit = permitFor(booking.id, booking.route_id, Boolean(recall.is_archive));
   const history = db
-    .prepare('SELECT permit_post_id, status FROM booking_permits WHERE booking_id = ? ORDER BY rowid DESC')
-    .all(booking.id) as Array<{ permit_post_id: string | null; status: string }>;
-  const previous = history.find((h) => h.status === 'valid');
+    .prepare('SELECT permit_post_id, version_id, status FROM booking_permits WHERE booking_id = ? ORDER BY rowid DESC')
+    .all(booking.id) as Array<{ permit_post_id: string | null; version_id: string | null; status: string }>;
+  // Compare with the permit the hiker last held, not only the previous recall (EC-44)
+  const previousIdx = history.findIndex((h) => h.status === 'valid');
+  const previous = previousIdx >= 0 ? history[previousIdx] : undefined;
+  const changesSinceAccepted = (previousIdx >= 0 ? history.slice(0, previousIdx) : history).filter(
+    (h) => h.status === 'recall_required'
+  ).length;
+  const oldVersion = versionById(previous?.version_id ?? null) ?? versionById(recall.old_version_id);
+  const posts = db
+    .prepare('SELECT id, name, seq FROM posts WHERE route_id = ? ORDER BY seq ASC')
+    .all(booking.route_id) as Array<{ id: string; name: string; seq: number }>;
+  const oldPost = getPost(previous?.permit_post_id);
 
   res.json({
     expired: Date.now() > Date.parse(request.expires_at),
@@ -56,9 +66,12 @@ rereadRouter.get('/:token', (req, res) => {
     responded_at: answer?.responded_at ?? null,
     is_archive: Boolean(recall.is_archive),
     booking: { external_id: booking.external_id, climb_date: booking.climb_date, route_name: route.name },
-    old_version: versionById(recall.old_version_id),
+    old_version: oldVersion,
     new_version: newVersion,
-    old_limit_post_name: getPost(previous?.permit_post_id)?.name ?? null,
+    old_limit_post_name: oldPost?.name ?? null,
+    old_limit_post: oldPost ? { id: oldPost.id, name: oldPost.name } : null,
+    posts,
+    changes_since_accepted: changesSinceAccepted,
     new_limit_post: permit.post ? { id: permit.post.id, name: permit.post.name } : null,
     route_closed: permit.closed,
     source_line: COPY.sourceLine(`Diterbitkan ${formatIssued(newVersion.issued_at)}`),

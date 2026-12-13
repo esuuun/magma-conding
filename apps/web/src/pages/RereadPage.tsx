@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, CheckCircle2 } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CheckCircle2 } from 'lucide-react';
 import { diffWords } from 'diff';
 import { COPY, formatIssued, formatWib } from '@garis/core';
 import { Banner } from '../components/Feedback';
 import { PageTransition } from '../components/MotionPrimitives';
 import { SourceLine } from '../components/SourceLine';
-import { fetchJson } from '../lib';
+import { RouteStepper } from '../components/RouteStepper';
+import { fetchJson, formatShortDate, shortLevel } from '../lib';
 
 export function RereadPage() {
   const { token = '' } = useParams();
@@ -65,6 +66,10 @@ export function RereadPage() {
   const textChanged = data.old_version && data.old_version.rec_text !== data.new_version.rec_text;
   const diffs = textChanged ? diffWords(data.old_version.rec_text, data.new_version.rec_text) : [];
   const closed = data.route_closed || !data.new_limit_post;
+  const oldLevel = data.old_version ? shortLevel(data.old_version.level_label) : null;
+  const newLevel = shortLevel(data.new_version.level_label);
+  const levelChanged = Boolean(oldLevel) && oldLevel !== newLevel;
+  const posts = data.posts ?? [];
 
   return (
     <PageTransition>
@@ -78,26 +83,69 @@ export function RereadPage() {
         {data.is_archive && <Banner tone="dark" title="ARSIP" subtitle={COPY.archiveBanner('9 Jan 2024')} />}
 
         <h1 className="t-h1">{closed ? 'Jalur ditutup' : 'Batas izinmu berubah'}</h1>
+
+        {data.changes_since_accepted >= 2 && (
+          <Banner
+            tone="blue"
+            title={`Berubah ${data.changes_since_accepted} kali`}
+            subtitle="Dibandingkan dengan versi yang terakhir kamu terima."
+          />
+        )}
+
+        {/* M-05: the previous limit struck through, then the new limit on the route */}
         <div style={{ background: 'var(--oranye-utama)', color: '#fff', borderRadius: 22, padding: 20 }}>
-          <div style={{ fontSize: 13, opacity: 0.9 }}>
-            {data.old_limit_post_name ? `Sebelumnya sampai ${data.old_limit_post_name}. Sekarang:` : 'Sekarang:'}
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', alignItems: 'end', gap: 12 }}>
+            <div>
+              <div style={{ fontSize: 12.5, opacity: 0.8 }}>Sebelumnya</div>
+              <div className="t-h2" style={{ textDecoration: 'line-through', opacity: 0.75, marginTop: 4 }}>
+                {data.old_limit_post?.name ?? data.old_limit_post_name ?? '-'}
+              </div>
+            </div>
+            <span className="icon-circle" style={{ width: 36, height: 36, background: 'rgba(255,255,255,0.18)', color: '#fff' }} aria-hidden>
+              <ArrowRight size={16} />
+            </span>
+            <div style={{ textAlign: 'right' }}>
+              <div style={{ fontSize: 12.5, opacity: 0.8 }}>Sekarang</div>
+              <div className="t-h2" style={{ marginTop: 4 }}>{closed ? 'Ditutup' : data.new_limit_post.name}</div>
+            </div>
           </div>
-          <div className="t-h1" style={{ marginTop: 4 }}>{closed ? 'Belum ada izin' : `Sampai ${data.new_limit_post.name}`}</div>
-          <div style={{ fontSize: 13, marginTop: 6, opacity: 0.9 }}>{data.booking.route_name} · {data.booking.climb_date}</div>
+          {posts.length > 0 && (
+            <div style={{ marginTop: 18 }}>
+              <RouteStepper posts={posts} limitPostId={closed ? null : data.new_limit_post.id} compact />
+            </div>
+          )}
+          <div style={{ fontSize: 12.5, marginTop: 12, opacity: 0.85 }}>
+            {data.booking.route_name} · {formatShortDate(data.booking.climb_date)}
+          </div>
         </div>
 
         <div className="card">
-          <div className="t-cap" style={{ marginBottom: 8 }}>
-            {textChanged ? 'Yang berubah' : 'Rekomendasi PVMBG'} ({formatIssued(data.new_version.issued_at)})
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+            <span className="t-cap">Yang berubah</span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              {levelChanged && (
+                <>
+                  <span className="pill pill-blue" style={{ fontSize: 11.5 }}>{oldLevel}</span>
+                  <ArrowRight size={13} aria-label="menjadi" />
+                </>
+              )}
+              <span className={`pill ${levelChanged ? 'pill-peach' : 'pill-blue'}`} style={{ fontSize: 11.5 }}>{newLevel}</span>
+            </span>
           </div>
           <p className="t-body">
             {diffs.length > 0
-              ? diffs.map((part, i) => (
-                  <span key={i} style={{ textDecoration: part.removed ? 'line-through' : 'none', fontWeight: part.added ? 700 : 400, background: part.added ? 'var(--oranye-pucat)' : 'transparent' }}>
-                    {part.value}
-                  </span>
-                ))
-              : data.new_version.rec_text}
+              ? diffs.map((part, i) =>
+                  part.removed ? (
+                    <span key={i} style={{ textDecoration: 'line-through', color: 'var(--muted)' }}>{part.value}</span>
+                  ) : part.added ? (
+                    <strong key={i} style={{ color: 'var(--oranye-utama)' }}>{part.value}</strong>
+                  ) : (
+                    <span key={i}>{part.value}</span>
+                  )
+                )
+              : closed
+                ? 'Pengelola menutup jalur ini. Rekomendasi PVMBG tidak berubah.'
+                : 'Rekomendasi PVMBG tidak berubah. Pengelola membatasi izin lebih awal.'}
           </p>
           <SourceLine text={data.source_line} />
         </div>
@@ -107,12 +155,17 @@ export function RereadPage() {
 
         {!data.expired && !closed && (
           <button className="btn-pill btn-primary" disabled={sending} onClick={() => respond('accept')}>
-            {COPY.reread.accept(data.new_limit_post.name)}
+            Terima izin baru
           </button>
         )}
         {!data.expired && (
-          <button className="btn-pill btn-secondary" disabled={sending} onClick={() => respond('cancel')}>
-            {COPY.reread.cancel}
+          <button
+            className={`btn-pill ${closed ? 'btn-primary' : ''}`}
+            style={closed ? undefined : { background: 'transparent', border: 0, fontWeight: 600, color: 'var(--gelap)' }}
+            disabled={sending}
+            onClick={() => respond('cancel')}
+          >
+            Ajukan pembatalan
           </button>
         )}
       </div>
